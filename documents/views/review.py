@@ -20,7 +20,7 @@ from core.permissions import (
     role_required,
 )
 from documents.forms import CertificateEditForm
-from documents.models import Certificate, Document, ReviewEvent
+from documents.models import Certificate, Convocatoria, Document, ReviewEvent
 from documents.review_display import (
     confidence_display,
     review_reason_items,
@@ -155,6 +155,7 @@ def review_detail(request, pk: int):
             ),
             "teach_alias_fields": TEACH_ALIAS_FIELDS if can_review else (),
             "duplicate_of": certificate.duplicate_of if certificate else None,
+            "convocatorias": Convocatoria.objects.all(),
         },
     )
 
@@ -204,6 +205,20 @@ def review_edit(request, pk: int):
             messages.info(request, note)
     else:
         messages.error(request, outcome.error)
+    return redirect("documents:detail", pk=document.pk)
+
+
+@login_required
+@role_required(ROLE_REVIEWER)
+@require_POST
+def review_reassign_convocatoria(request, pk: int):
+    document = get_object_or_404(Document, pk=pk)
+    raw_id = request.POST.get("convocatoria_id", "").strip()
+    conv_pk = int(raw_id) if raw_id.isdigit() else None
+    from documents.services.convocatorias import reassign_document_convocatoria
+
+    reassign_document_convocatoria(document, conv_pk)
+    messages.success(request, "Convocatoria actualizada.")
     return redirect("documents:detail", pk=document.pk)
 
 

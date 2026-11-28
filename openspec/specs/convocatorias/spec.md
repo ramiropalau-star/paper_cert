@@ -8,7 +8,7 @@ Groups document uploads into named intake periods so reviewers can isolate the c
 
 ### Requirement: Convocatoria lifecycle
 
-The system SHALL allow creating a named convocatoria at any time. Creating a new convocatoria SHALL automatically close the previously open one. At most one convocatoria SHALL be open (unclosed) at a time.
+The system SHALL allow creating a named convocatoria at any time. By default, creating a new convocatoria SHALL automatically close previously open ones, while operators MAY explicitly opt to keep existing convocatorias open for concurrent intake periods. The system SHALL also allow explicitly closing an open convocatoria without creating a new one, and reopening a closed convocatoria.
 
 #### Scenario: Creating the next convocatoria closes the previous
 
@@ -20,6 +20,33 @@ The system SHALL allow creating a named convocatoria at any time. Creating a new
 
 - **WHEN** the first convocatoria is created and no convocatoria was open before
 - **THEN** it becomes the open convocatoria without closing anything
+
+#### Scenario: Explicit closure of open convocatoria
+
+- **WHEN** an authorized user triggers the close action on an open convocatoria
+- **THEN** its `closed_at` timestamp is set to the current time
+- **AND** it is marked closed
+
+#### Scenario: Reopening a closed convocatoria
+
+- **WHEN** an authorized user triggers the reopen action on a closed convocatoria
+- **THEN** its `closed_at` timestamp is set to NULL
+- **AND** it is marked open
+
+#### Scenario: Creating a concurrent convocatoria
+
+- **WHEN** a user creates a new convocatoria with `close_previous=False`
+- **THEN** the existing open convocatoria remains open
+- **AND** both convocatorias are simultaneously active
+
+### Requirement: Document convocatoria reassignment
+
+Reviewers SHALL be able to reassign an ingested document to any existing convocatoria or remove its assignment.
+
+#### Scenario: Reassign document to different convocatoria
+
+- **WHEN** a reviewer updates a document's convocatoria assignment
+- **THEN** the document records the newly selected convocatoria
 
 ### Requirement: Automatic document assignment
 

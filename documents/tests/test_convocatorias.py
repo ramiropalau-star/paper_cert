@@ -92,3 +92,79 @@ def test_convocatoria_admin_requires_reviewer(client):
     response = client.post(url, {"action": "create", "name": "Conv T"})
     assert response.status_code == 302
     assert Convocatoria.objects.filter(name="Conv T", closed_at__isnull=True).exists()
+
+
+def test_create_convocatoria_concurrent_keeps_previous_open():
+    first = create_convocatoria("Conv 1")
+    second = create_convocatoria("Conv 2", close_previous=False)
+    first.refresh_from_db()
+    assert first.is_open
+    assert second.is_open
+    assert Convocatoria.objects.filter(closed_at__isnull=True).count() == 2
+
+
+def test_close_and_reopen_convocatoria():
+    from documents.services.convocatorias import close_convocatoria, reopen_convocatoria
+
+    conv = create_convocatoria("Conv Manual")
+    assert conv.is_open
+
+    closed = close_convocatoria(conv.pk)
+    assert not closed.is_open
+    assert closed.closed_at is not None
+
+    reopened = reopen_convocatoria(conv.pk)
+    assert reopened.is_open
+    assert reopened.closed_at is None
+
+
+def test_reassign_document_convocatoria():
+    from documents.services.convocatorias import reassign_document_convocatoria
+
+    conv1 = create_convocatoria("Conv A")
+    conv2 = create_convocatoria("Conv B", close_previous=False)
+    doc = make_document(original_filename="test.pdf", convocatoria=conv1)
+
+    reassign_document_convocatoria(doc, conv2.pk)
+    doc.refresh_from_db()
+    assert doc.convocatoria == conv2
+
+    reassign_document_convocatoria(doc, None)
+    doc.refresh_from_db()
+    assert doc.convocatoria is None
+
+
+def test_convocatoria_admin_actions(client):
+    reviewer = make_user("vc-admin-user", ("reviewer",))
+    url = reverse("documents:convocatorias")
+    client.force_login(reviewer)
+
+    # Create without closing previous
+    client.post(url, {"action": "create", "name": "Conv 1", "close_previous": "1"})
+    client.post(url, {"action": "create", "name": "Conv 2", "close_previous": "0"})
+    assert Convocatoria.objects.filter(closed_at__isnull=True).count() == 2
+
+    c1 = Convocatoria.objects.get(name="Conv 1")
+    # Close
+    client.post(url, {"action": "close", "convocatoria_id": str(c1.pk)})
+    c1.refresh_from_db()
+    assert not c1.is_open
+
+    # Reopen
+    client.post(url, {"action": "reopen", "convocatoria_id": str(c1.pk)})
+    c1.refresh_from_db()
+    assert c1.is_open
+
+
+def test_review_reassign_convocatoria_view(client):
+    reviewer = make_user("vc-rev-user", ("reviewer",))
+    conv = create_convocatoria("Target Conv")
+    doc = make_document(original_filename="doc.pdf")
+
+    client.force_login(reviewer)
+    url = reverse("documents:reassign_convocatoria", kwargs={"pk": doc.pk})
+
+    response = client.post(url, {"convocatoria_id": str(conv.pk)})
+    assert response.status_code == 302
+    doc.refresh_from_db()
+    assert doc.convocatoria == conv

@@ -3,34 +3,65 @@
 {% block content %}
 <section class="panel">
   <h1>Convocatorias</h1>
-  <p class="muted">Períodos de admisión de documentos. Todo lo que se suba queda asignado a la convocatoria abierta; al crear una nueva, la anterior se cierra automáticamente. Los documentos anteriores a la primera convocatoria quedan "Sin convocatoria".</p>
+  <p class="muted">Períodos de admisión de documentos. Los documentos subidos se asignan a la convocatoria abierta activa. Podés cerrar o reabrir convocatorias manualmente según el calendario académico.</p>
 
   {% if can_manage %}
   <h3>Nueva convocatoria</h3>
-  <form method="post" class="inline-form">
+  <form method="post" class="inline-form" style="gap: 1rem; align-items: center; flex-wrap: wrap;">
     {% csrf_token %}
     <input type="hidden" name="action" value="create">
     <input type="text" name="name" placeholder="Nombre (ej. Convocatoria 2026-1)" required maxlength="200">
-    <button type="submit" class="button">Crear y cerrar la anterior</button>
+    <label style="display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.9rem; cursor: pointer;">
+      <input type="checkbox" name="close_previous" value="1" checked>
+      Cerrar la anterior automáticamente
+    </label>
+    <button type="submit" class="button">Crear convocatoria</button>
   </form>
   {% endif %}
 
   <table class="data-table">
     <thead>
-      <tr><th>Nombre</th><th>Estado</th><th>Abierta</th><th>Cerrada</th><th>Documentos</th><th>Creada por</th></tr>
+      <tr>
+        <th>Nombre</th>
+        <th>Estado</th>
+        <th>Abierta</th>
+        <th>Cerrada</th>
+        <th>Documentos</th>
+        <th>Creada por</th>
+        {% if can_manage %}<th>Acciones</th>{% endif %}
+      </tr>
     </thead>
     <tbody>
       {% for item in convocatorias %}
         <tr>
-          <td>{{ item.name }}</td>
+          <td><strong>{{ item.name }}</strong></td>
           <td>{% if item.is_open %}<span class="veracity-badge band-high">Abierta</span>{% else %}<span class="veracity-badge band-none">Cerrada</span>{% endif %}</td>
           <td>{{ item.created_at|date:"Y-m-d H:i" }}</td>
           <td>{{ item.closed_at|date:"Y-m-d H:i"|default:"—" }}</td>
           <td><a href="{% url 'documents:list' %}?convocatoria={{ item.pk }}">{{ item.document_count }}</a></td>
           <td>{{ item.created_by.username|default:"—" }}</td>
+          {% if can_manage %}
+          <td>
+            {% if item.is_open %}
+            <form method="post" style="display:inline;">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="close">
+              <input type="hidden" name="convocatoria_id" value="{{ item.pk }}">
+              <button type="submit" class="button small secondary">Cerrar</button>
+            </form>
+            {% else %}
+            <form method="post" style="display:inline;">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="reopen">
+              <input type="hidden" name="convocatoria_id" value="{{ item.pk }}">
+              <button type="submit" class="button small secondary">Reabrir</button>
+            </form>
+            {% endif %}
+          </td>
+          {% endif %}
         </tr>
       {% empty %}
-        <tr><td colspan="6">No hay convocatorias creadas.</td></tr>
+        <tr><td colspan="{% if can_manage %}7{% else %}6{% endif %}">No hay convocatorias creadas.</td></tr>
       {% endfor %}
     </tbody>
   </table>

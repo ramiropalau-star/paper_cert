@@ -17,7 +17,11 @@ from django.views.decorators.http import require_http_methods
 from catalog.models import Entity, FormatProfile
 from core.permissions import ROLE_REVIEWER, can_manage_users, role_required
 from documents.models import Convocatoria, FieldLabelAlias, VerifierConfig
-from documents.services.convocatorias import create_convocatoria
+from documents.services.convocatorias import (
+    close_convocatoria,
+    create_convocatoria,
+    reopen_convocatoria,
+)
 from documents.services.field_aliases import (
     set_alias_lifecycle,
 )
@@ -250,11 +254,38 @@ def convocatoria_list(request):
     if request.method == "POST":
         action = request.POST.get("action", "")
         if action == "create":
+            close_previous = request.POST.get("close_previous") == "1"
             try:
-                create_convocatoria(request.POST.get("name", ""), user=request.user)
-                messages.success(request, "Convocatoria creada; la anterior quedó cerrada.")
+                create_convocatoria(
+                    request.POST.get("name", ""),
+                    user=request.user,
+                    close_previous=close_previous,
+                )
+                if close_previous:
+                    messages.success(
+                        request, "Convocatoria creada; la anterior quedó cerrada."
+                    )
+                else:
+                    messages.success(
+                        request,
+                        "Convocatoria creada (manteniendo las existentes).",
+                    )
             except ValueError as exc:
                 messages.error(request, str(exc))
+        elif action == "close":
+            convocatoria_id = request.POST.get("convocatoria_id")
+            if convocatoria_id and convocatoria_id.isdigit():
+                conv = close_convocatoria(int(convocatoria_id))
+                messages.success(request, f"Convocatoria '{conv.name}' cerrada.")
+            else:
+                messages.error(request, "ID de convocatoria inválido.")
+        elif action == "reopen":
+            convocatoria_id = request.POST.get("convocatoria_id")
+            if convocatoria_id and convocatoria_id.isdigit():
+                conv = reopen_convocatoria(int(convocatoria_id))
+                messages.success(request, f"Convocatoria '{conv.name}' reabierta.")
+            else:
+                messages.error(request, "ID de convocatoria inválido.")
         else:
             messages.error(request, "Acción inválida.")
         return redirect("documents:convocatorias")

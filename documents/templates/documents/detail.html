@@ -68,6 +68,23 @@
           Huella: <code>{{ document.fingerprint|slice:":12" }}…</code>
           {% if paperless_url %}· <a href="{{ paperless_url }}" target="_blank" rel="noopener">Ver original en Paperless</a>{% endif %}
         </p>
+        <p>
+          Convocatoria: <strong>{{ document.convocatoria.name|default:"Sin convocatoria" }}</strong>
+          {% if can_review and convocatorias %}
+            <form method="post" action="{% url 'documents:reassign_convocatoria' document.pk %}" style="display:inline-flex; align-items:center; gap:0.35rem; margin-left:0.5rem;">
+              {% csrf_token %}
+              <select name="convocatoria_id" style="font-size:0.85rem; padding:0.2rem 0.4rem;">
+                <option value="">(Sin convocatoria)</option>
+                {% for conv in convocatorias %}
+                  <option value="{{ conv.pk }}" {% if document.convocatoria_id == conv.pk %}selected{% endif %}>
+                    {{ conv.name }}{% if not conv.is_open %} (Cerrada){% endif %}
+                  </option>
+                {% endfor %}
+              </select>
+              <button type="submit" class="button small secondary">Reasignar</button>
+            </form>
+          {% endif %}
+        </p>
 
         {% if certificate is None %}
           <p class="form-error">Este documento no tiene datos extraídos.</p>
