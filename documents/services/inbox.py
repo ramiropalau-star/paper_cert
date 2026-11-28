@@ -93,6 +93,23 @@ def _needs_processing(record: InboxIngest | None, size: int, mtime_ns: int,
     return record.attempts < max_attempts
 
 
+def retry_failed_inbox_ingests(path: Path | str | None = None) -> int:
+    """Reset attempt counts on failed inbox ingests so they can be re-evaluated.
+
+    If ``path`` is provided, resets only that record; otherwise resets all failed
+    records. Also clears internal settle state for the matching paths.
+    Returns the number of updated records.
+    """
+    qs = InboxIngest.objects.filter(status=InboxIngest.Status.FAILED)
+    if path is not None:
+        key = str(path)
+        qs = qs.filter(path=key)
+        _settle_seen.pop(key, None)
+    else:
+        _settle_seen.clear()
+    return qs.update(attempts=0)
+
+
 def scan_inbox_once(inbox_dir: Path | str | None = None) -> list[str]:
     """Process every eligible file in the inbox; returns handled relpaths."""
     settle_seconds = float(settings.APP.get("inbox_settle_seconds") or 0)
@@ -136,6 +153,28 @@ def scan_inbox_once(inbox_dir: Path | str | None = None) -> list[str]:
             continue
         record = _record_for(path)
         if not _needs_processing(record, stat.st_size, stat.st_mtime_ns, max_attempts):
+            continue
+        max_bytes = int(settings.APP.get("upload_max_bytes") or 25 * 1024 * 1024)
+        if stat.st_size > max_bytes:
+            logger.warning(
+                "Inbox file %s exceeds max upload size (%d > %d)",
+                path,
+                stat.st_size,
+                max_bytes,
+            )
+            InboxIngest.objects.update_or_create(
+                path=str(path),
+                defaults={
+                    "size": stat.st_size,
+                    "mtime_ns": stat.st_mtime_ns,
+                    "status": InboxIngest.Status.FAILED,
+                    "attempts": (record.attempts + 1) if record else 1,
+                    "last_error": "file_too_large",
+                    "document": None,
+                    "processed_at": timezone.now(),
+                },
+            )
+            handled.append(str(path.relative_to(root)))
             continue
         try:
             data = path.read_bytes()

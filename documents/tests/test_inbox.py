@@ -1,7 +1,12 @@
+from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from django.contrib.admin.sites import site
+from django.core.management import call_command
 
+from documents.admin import InboxIngestAdmin
 from documents.models import InboxIngest
 from documents.services import inbox as inbox_service
 from documents.services.inbox import scan_inbox_once
@@ -275,3 +280,68 @@ def test_scan_inbox_settle_window_is_configurable(tmp_path, settings):
         return_value=IntakeResult(document=None),
     ):
         assert scan_inbox_once() == ["cert.pdf"]
+
+
+def test_scan_inbox_rejects_oversized_file_without_reading_bytes(tmp_path, settings):
+    settings.APP["inbox_dir"] = str(tmp_path)
+    settings.APP["inbox_settle_seconds"] = 0.0
+    settings.APP["upload_max_bytes"] = 100
+    file_path = tmp_path / "huge.pdf"
+    file_path.write_bytes(b"%PDF-1.4 " + b"x" * 200)
+
+    with patch.object(Path, "read_bytes") as mock_read:
+        handled = scan_inbox_once()
+
+    mock_read.assert_not_called()
+    assert handled == ["huge.pdf"]
+    record = InboxIngest.objects.get(path=str(file_path))
+    assert record.status == InboxIngest.Status.FAILED
+    assert record.last_error == "file_too_large"
+    assert record.attempts == 1
+
+
+def test_retry_failed_inbox_ingests(tmp_path):
+    p1 = str(tmp_path / "file1.pdf")
+    p2 = str(tmp_path / "file2.pdf")
+    InboxIngest.objects.create(path=p1, status=InboxIngest.Status.FAILED, attempts=3)
+    InboxIngest.objects.create(path=p2, status=InboxIngest.Status.FAILED, attempts=3)
+    InboxIngest.objects.create(
+        path=str(tmp_path / "ok.pdf"), status=InboxIngest.Status.INGESTED, attempts=1
+    )
+
+    # Reset single path
+    count = inbox_service.retry_failed_inbox_ingests(path=p1)
+    assert count == 1
+    assert InboxIngest.objects.get(path=p1).attempts == 0
+    assert InboxIngest.objects.get(path=p2).attempts == 3
+
+    # Reset all failed
+    count = inbox_service.retry_failed_inbox_ingests()
+    assert count == 2
+    assert InboxIngest.objects.get(path=p2).attempts == 0
+
+
+def test_retry_inbox_management_command(tmp_path):
+    p = str(tmp_path / "failed.pdf")
+    InboxIngest.objects.create(path=p, status=InboxIngest.Status.FAILED, attempts=3)
+
+    out = StringIO()
+    call_command("retry_inbox", stdout=out)
+    assert "Reset attempt count for 1" in out.getvalue()
+    assert InboxIngest.objects.get(path=p).attempts == 0
+
+
+def test_inbox_ingest_admin_retry_selected_action(tmp_path, rf):
+    p = str(tmp_path / "fail.pdf")
+    obj = InboxIngest.objects.create(path=p, status=InboxIngest.Status.FAILED, attempts=3)
+
+    admin_instance = InboxIngestAdmin(InboxIngest, site)
+    request = rf.post("/")
+    request.user = None
+    messages = []
+    admin_instance.message_user = lambda req, msg: messages.append(msg)
+
+    admin_instance.retry_selected(request, InboxIngest.objects.filter(pk=obj.pk))
+    obj.refresh_from_db()
+    assert obj.attempts == 0
+    assert len(messages) == 1

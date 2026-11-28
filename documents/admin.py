@@ -108,6 +108,7 @@ class InboxIngestAdmin(AdminRoleRequiredMixin, admin.ModelAdmin):
     list_display = ("path", "status", "attempts", "processed_at")
     list_filter = ("status", "processed_at")
     search_fields = ("path", "last_error", "document__original_filename")
+    actions = ("retry_selected",)
     readonly_fields = (
         "path",
         "size",
@@ -119,6 +120,14 @@ class InboxIngestAdmin(AdminRoleRequiredMixin, admin.ModelAdmin):
         "first_seen_at",
         "processed_at",
     )
+
+    @admin.action(description="Reintentar ingesta de archivos seleccionados")
+    def retry_selected(self, request, queryset):
+        count = queryset.filter(status=InboxIngest.Status.FAILED).update(attempts=0)
+        self.message_user(
+            request,
+            f"Se resetearon los intentos de {count} archivo(s) para reintentar su ingesta.",
+        )
 
     def has_add_permission(self, request):
         return False
