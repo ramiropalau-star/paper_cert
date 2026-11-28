@@ -32,8 +32,10 @@ default) allows every client.
 
 - Enforced by `AllowedNetworksMiddleware` before session/auth, returning
   `403` for non-matching clients. The client IP comes from
-  `X-Forwarded-For` (first hop) when present, else `REMOTE_ADDR` — make
-  sure only your reverse proxy can set that header.
+  `X-Forwarded-For` (first hop) only when the request arrives from a
+  trusted proxy (configured via `APP_TRUSTED_PROXIES`, default
+  `127.0.0.1,::1`), otherwise `REMOTE_ADDR` is enforced directly to prevent
+  header spoofing. IPv4-mapped IPv6 addresses are unmapped automatically.
 - `/internal/*`, `/healthz` and `/readyz` are always exempt: they are
   token/signature-guarded and called container-to-container (n8n,
   Paperless, the watcher), so restricting browser ranges never breaks

@@ -61,11 +61,42 @@ _EXEMPT_PATHS = ("/healthz", "/readyz")
 _EXEMPT_PREFIXES = ("/internal/",)
 
 
+_DEFAULT_TRUSTED_PROXIES = ("127.0.0.1", "::1")
+
+
+def _is_trusted_proxy(remote_addr: str, trusted_entries) -> bool:
+    if not remote_addr:
+        return False
+    try:
+        remote_ip = ipaddress.ip_address(remote_addr)
+    except ValueError:
+        return False
+    mapped = getattr(remote_ip, "ipv4_mapped", None)
+    if mapped is not None:
+        remote_ip = mapped
+    for entry in trusted_entries or _DEFAULT_TRUSTED_PROXIES:
+        try:
+            net = ipaddress.ip_network(str(entry), strict=False)
+            if remote_ip in net:
+                return True
+        except (ValueError, TypeError):
+            continue
+    return False
+
+
 def _client_ip(request) -> str:
-    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+    remote_addr = request.META.get("REMOTE_ADDR", "").strip()
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "").strip()
     if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR", "")
+        trusted = settings.APP.get("trusted_proxies") or _DEFAULT_TRUSTED_PROXIES
+        if _is_trusted_proxy(remote_addr, trusted):
+            return forwarded.split(",")[0].strip()
+        logger.warning(
+            "Ignored untrusted X-Forwarded-For '%s' from remote addr %s",
+            forwarded,
+            remote_addr,
+        )
+    return remote_addr
 
 
 def _ip_allowed(client_ip: str, entries) -> bool:
@@ -73,6 +104,9 @@ def _ip_allowed(client_ip: str, entries) -> bool:
         client = ipaddress.ip_address(client_ip)
     except ValueError:
         return False
+    mapped = getattr(client, "ipv4_mapped", None)
+    if mapped is not None:
+        client = mapped
     for entry in entries:
         try:
             network = ipaddress.ip_network(str(entry), strict=False)

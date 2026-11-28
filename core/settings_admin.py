@@ -85,7 +85,7 @@ def _coerce(key: str, raw: str) -> Any:
 
 def _validate_value(key: str, value: Any) -> None:
     """Extra checks for values whose shape ``_coerce`` cannot verify."""
-    if key == "allowed_networks":
+    if key in {"allowed_networks", "trusted_proxies"}:
         import ipaddress
 
         bad = []
@@ -96,7 +96,7 @@ def _validate_value(key: str, value: Any) -> None:
                 bad.append(item)
         if bad:
             raise ValidationError(
-                "allowed_networks: entradas no válidas (se esperan CIDR o IP): "
+                f"{key}: entradas no válidas (se esperan CIDR o IP): "
                 + ", ".join(bad)
             )
     if key == "inbox_dir" and not str(value).startswith("/"):

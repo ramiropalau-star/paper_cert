@@ -50,6 +50,11 @@ The repository SHALL define a CI workflow that runs the linter, the formatter ch
 - **THEN** the CI workflow runs `ruff check`, `ruff format --check`, and `pytest`
 - **AND** the check fails if any step fails
 
+#### Scenario: All settings are documented in .env.example
+- **WHEN** `test_env_example_covers_every_settings_variable` executes
+- **THEN** every setting referenced in `config/settings.py` is present in `.env.example`
+- **AND** the test passes without assertion errors
+
 ### Requirement: Lint and format debt is zero
 
 The codebase SHALL pass `ruff check` and `ruff format --check` with no violations, excluding generated or vendored paths such as `openspec/`.

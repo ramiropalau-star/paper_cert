@@ -85,6 +85,7 @@ def read_app_settings(environ: Mapping[str, str] | None = None) -> dict[str, obj
         "inbox_extra_dirs": env_list(source, "APP_INBOX_EXTRA_DIRS"),
         "inbox_exclude_names": env_list(source, "APP_INBOX_EXCLUDE_NAMES", "processed,failed"),
         "allowed_networks": env_list(source, "APP_ALLOWED_NETWORKS"),
+        "trusted_proxies": env_list(source, "APP_TRUSTED_PROXIES", "127.0.0.1,::1"),
         "paperless_sync_seconds": env_float(source, "APP_PAPERLESS_SYNC_SECONDS", 60.0),
         "sync_overlap_seconds": env_float(source, "APP_SYNC_OVERLAP_SECONDS", 600.0),
         "cache_dir": source.get("APP_CACHE_DIR", str(BASE_DIR / "var" / "cache")),

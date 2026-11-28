@@ -24,13 +24,13 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
-import os
 from django.utils import timezone
 from pypdf import PdfReader
 
@@ -437,7 +437,6 @@ def _celu_verify(certificate: Certificate) -> VerificationOutcome:
 
     Requires documento (ID number), apellido and código de verificación.
     """
-    evidence_data = certificate.verification_evidence or {}
     doc_number = _ev_value(certificate, "document_number") or certificate.student_name
     code = certificate.verification_code or ""
     missing = [
@@ -491,7 +490,6 @@ def _cils_verify(certificate: Certificate) -> VerificationOutcome:
     online.unistrasi.it/riscils.asp accepts matricola + data di nascita
     and returns the riepilogo (provisional certificate) document.
     """
-    evidence_data = certificate.verification_evidence or {}
     matricola = _ev_value(certificate, "matricola") or certificate.verification_code or ""
     dob = _ev_value(certificate, "date_of_birth")
     missing = [
@@ -822,7 +820,7 @@ def _comparison_record(certificate: Certificate, patterns, values) -> dict[str, 
     }
     matched = False
     all_match = True
-    for field_name, locator in patterns.items():
+    for field_name, _locator in patterns.items():
         attr = _COMPARISON_FIELDS.get(field_name)
         if attr is None:
             continue
