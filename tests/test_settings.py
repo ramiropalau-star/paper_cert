@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -134,3 +135,45 @@ def test_explicit_secure_overrides_win_over_scheme():
     assert flags["csrf"] is False
     assert flags["redirect"] is False
     assert flags["hsts"] == 0
+
+
+_SKIP_DIRS = {
+    ".git",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
+    "__pycache__",
+    "node_modules",
+    "ocr-service",
+    "openspec",
+    "staticfiles",
+    "var",
+}
+
+_SETTINGS_APP_WRITE_RE = re.compile(
+    r"settings\.APP\s*(\[[^\]\n]*\]\s*[-+*/%&|^]?=(?!=)|\.(?:update|pop|setdefault|clear)\s*\()"
+    r"|del\s+settings\.APP\s*\["
+)
+
+
+def _iter_test_files():
+    for dirpath, dirnames, filenames in os.walk(_REPO_ROOT):
+        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
+        for filename in filenames:
+            if filename.startswith("test_") or filename in {"conftest.py", "tests.py"}:
+                if filename.endswith(".py"):
+                    yield Path(dirpath) / filename
+
+
+def test_no_in_place_app_settings_mutation_in_tests():
+    violations = []
+    for path in _iter_test_files():
+        rel = path.relative_to(_REPO_ROOT)
+        for lineno, line in enumerate(path.read_text().splitlines(), 1):
+            if _SETTINGS_APP_WRITE_RE.search(line):
+                violations.append(f"{rel}:{lineno}: {line.strip()}")
+    assert not violations, (
+        "In-place settings.APP mutation leaks across tests; "
+        "use the app_settings fixture instead:\n" + "\n".join(violations)
+    )

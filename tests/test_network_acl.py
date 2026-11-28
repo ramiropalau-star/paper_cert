@@ -4,10 +4,8 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
-def allowed_networks(settings):
-    settings.APP["allowed_networks"] = ["10.0.0.0/8", "192.168.1.10"]
-    yield
-    settings.APP["allowed_networks"] = []
+def allowed_networks(app_settings):
+    app_settings.set("allowed_networks", ["10.0.0.0/8", "192.168.1.10"])
 
 
 def test_no_allowed_networks_permits_everyone(client):
@@ -48,8 +46,8 @@ def test_untrusted_remote_addr_ignores_x_forwarded_for_spoof(client, allowed_net
     assert response.status_code == 403
 
 
-def test_custom_trusted_proxy_permits_forwarded_ip(client, allowed_networks, settings):
-    settings.APP["trusted_proxies"] = ["172.18.0.0/16"]
+def test_custom_trusted_proxy_permits_forwarded_ip(client, allowed_networks, app_settings):
+    app_settings.set("trusted_proxies", ["172.18.0.0/16"])
     response = client.get(
         "/",
         REMOTE_ADDR="172.18.0.2",
@@ -77,10 +75,7 @@ def test_internal_and_health_endpoints_are_exempt(client, allowed_networks):
     assert client.get("/readyz", REMOTE_ADDR="172.16.0.5").status_code != 403
 
 
-def test_invalid_network_entries_do_not_crash(client, settings):
-    settings.APP["allowed_networks"] = ["not-a-network", "10.0.0.0/8"]
-    try:
-        assert client.get("/", REMOTE_ADDR="10.1.1.1").status_code == 302
-        assert client.get("/", REMOTE_ADDR="8.8.8.8").status_code == 403
-    finally:
-        settings.APP["allowed_networks"] = []
+def test_invalid_network_entries_do_not_crash(client, app_settings):
+    app_settings.set("allowed_networks", ["not-a-network", "10.0.0.0/8"])
+    assert client.get("/", REMOTE_ADDR="10.1.1.1").status_code == 302
+    assert client.get("/", REMOTE_ADDR="8.8.8.8").status_code == 403

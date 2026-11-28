@@ -288,9 +288,9 @@ def test_report_job_no_matches_errors(client):
     assert response.status_code == 404
 
 
-def test_internal_run_report_exempt_from_csrf(client, settings):
+def test_internal_run_report_exempt_from_csrf(client, app_settings):
     """n8n calls carry no CSRF cookie; the endpoint must stay csrf_exempt."""
-    settings.APP["internal_api_token"] = "test-internal-token"
+    app_settings.set("internal_api_token", "test-internal-token")
     viewer = make_user("viewer", ("viewer",))
     client.force_login(viewer)
     client.post(reverse("reports:list"), {"student": "", "include_pending": "1"})
