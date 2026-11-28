@@ -1,9 +1,13 @@
+import ipaddress
+import logging
 import uuid
 
 from django.conf import settings
-from django.http import JsonResponse
+from django.http import HttpResponseForbidden, JsonResponse
 
 from core.logging import request_id_var
+
+logger = logging.getLogger(__name__)
 
 
 class RequestIdMiddleware:
@@ -48,4 +52,61 @@ class RequestSizeLimitMiddleware:
                     },
                     status=413,
                 )
+        return self.get_response(request)
+
+
+# Machine-to-machine endpoints: they authenticate with tokens/signatures,
+# not browser sessions, and must keep working from the docker network.
+_EXEMPT_PATHS = ("/healthz", "/readyz")
+_EXEMPT_PREFIXES = ("/internal/",)
+
+
+def _client_ip(request) -> str:
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.META.get("REMOTE_ADDR", "")
+
+
+def _ip_allowed(client_ip: str, entries) -> bool:
+    try:
+        client = ipaddress.ip_address(client_ip)
+    except ValueError:
+        return False
+    for entry in entries:
+        try:
+            network = ipaddress.ip_network(str(entry), strict=False)
+        except ValueError:
+            continue
+        try:
+            if client in network:
+                return True
+        except TypeError:
+            continue
+    return False
+
+
+class AllowedNetworksMiddleware:
+    """Restrict browser access to the configured network ranges.
+
+    ``APP["allowed_networks"]`` is a list of CIDRs (or plain IPs). Empty
+    means allow every client (default). Internal API and health endpoints
+    are always exempt — they are token-guarded and called container-to-
+    container.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        entries = settings.APP.get("allowed_networks") or []
+        if not entries:
+            return self.get_response(request)
+        path = request.path
+        if path in _EXEMPT_PATHS or path.startswith(_EXEMPT_PREFIXES):
+            return self.get_response(request)
+        client_ip = _client_ip(request)
+        if not _ip_allowed(client_ip, entries):
+            logger.warning("Blocked request from %s to %s", client_ip, path)
+            return HttpResponseForbidden("Acceso restringido a la red permitida.")
         return self.get_response(request)

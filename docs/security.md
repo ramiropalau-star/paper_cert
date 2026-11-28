@@ -22,6 +22,28 @@ including the Django/Paperless admin password (override with
 password against Django's password validators and aborts on weak values;
 `BOOTSTRAP_ALLOW_WEAK_PASSWORD=1` bypasses this for local tests only.
 
+## Network access control
+
+`allowed_networks` (env `APP_ALLOWED_NETWORKS`, or the runtime setting in
+`/admin-panel/configuracion/`) restricts the web application to a set of
+IP ranges — e.g. the office LAN or specific department subnets. Entries
+are CIDRs (`10.20.0.0/16`) or plain IPs, comma-separated. Empty (the
+default) allows every client.
+
+- Enforced by `AllowedNetworksMiddleware` before session/auth, returning
+  `403` for non-matching clients. The client IP comes from
+  `X-Forwarded-For` (first hop) when present, else `REMOTE_ADDR` — make
+  sure only your reverse proxy can set that header.
+- `/internal/*`, `/healthz` and `/readyz` are always exempt: they are
+  token/signature-guarded and called container-to-container (n8n,
+  Paperless, the watcher), so restricting browser ranges never breaks
+  the pipeline.
+- The setting is validated on save (invalid CIDRs are rejected) and
+  editable at runtime by admins. **Lockout caution**: if you restrict
+  ranges while browsing from outside them you will lock yourself out —
+  recover by clearing the override:
+  `docker compose exec app python manage.py shell -c "from core.settings_admin import reset_override; reset_override('allowed_networks')"`.
+
 ## Roles
 
 Roles are Django groups. The hierarchy is cumulative:
