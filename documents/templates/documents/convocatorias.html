@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Convocatorias{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1>Convocatorias</h1>
+  <p class="muted">Períodos de admisión de documentos. Todo lo que se suba queda asignado a la convocatoria abierta; al crear una nueva, la anterior se cierra automáticamente. Los documentos anteriores a la primera convocatoria quedan "Sin convocatoria".</p>
+
+  {% if can_manage %}
+  <h3>Nueva convocatoria</h3>
+  <form method="post" class="inline-form">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="create">
+    <input type="text" name="name" placeholder="Nombre (ej. Convocatoria 2026-1)" required maxlength="200">
+    <button type="submit" class="button">Crear y cerrar la anterior</button>
+  </form>
+  {% endif %}
+
+  <table class="data-table">
+    <thead>
+      <tr><th>Nombre</th><th>Estado</th><th>Abierta</th><th>Cerrada</th><th>Documentos</th><th>Creada por</th></tr>
+    </thead>
+    <tbody>
+      {% for item in convocatorias %}
+        <tr>
+          <td>{{ item.name }}</td>
+          <td>{% if item.is_open %}<span class="veracity-badge band-high">Abierta</span>{% else %}<span class="veracity-badge band-none">Cerrada</span>{% endif %}</td>
+          <td>{{ item.created_at|date:"Y-m-d H:i" }}</td>
+          <td>{{ item.closed_at|date:"Y-m-d H:i"|default:"—" }}</td>
+          <td><a href="{% url 'documents:list' %}?convocatoria={{ item.pk }}">{{ item.document_count }}</a></td>
+          <td>{{ item.created_by.username|default:"—" }}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="6">No hay convocatorias creadas.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

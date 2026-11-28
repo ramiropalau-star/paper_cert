@@ -1,0 +1,40 @@
+{% load static %}<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Certificados de idiomas{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'core/app.css' %}">
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="/">Certificados de idiomas</a>
+    <nav>
+      {% if user.is_authenticated %}
+        <nav class="main-nav" aria-label="Secciones">
+          <a href="/documents/"{% if "/documents/" in request.path and "/documents/gallery/" not in request.path %} class="active"{% endif %}>Documentos</a>
+          <a href="/documents/gallery/"{% if "/documents/gallery/" in request.path %} class="active"{% endif %}>Galería</a>
+          <a href="/reports/"{% if "/reports/" in request.path %} class="active"{% endif %}>Reportes</a>
+          <a href="/catalog/"{% if "/catalog/" in request.path %} class="active"{% endif %}>Equivalencias</a>
+          {% if can_admin_panel %}<a href="/admin-panel/"{% if "/admin-panel/" in request.path or "/field-aliases/" in request.path or "/format-profiles/" in request.path or "/verifier-configs/" in request.path or "/convocatorias/" in request.path or "/users/" in request.path %} class="active"{% endif %}>Administración</a>{% endif %}
+        </nav>
+        <span class="user">{{ user.get_username }}</span>
+        <form method="post" action="/accounts/logout/" class="inline-form">
+          {% csrf_token %}
+          <button type="submit" class="link-button">Cerrar sesión</button>
+        </form>
+      {% else %}
+        <a href="/accounts/login/">Ingresar</a>
+      {% endif %}
+    </nav>
+  </header>
+  <main class="app-main {% block main_class %}{% endblock %}">
+    {% if messages %}
+      <ul class="messages">
+        {% for message in messages %}<li class="{{ message.tags }}">{{ message }}</li>{% endfor %}
+      </ul>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

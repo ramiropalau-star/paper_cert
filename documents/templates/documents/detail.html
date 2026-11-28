@@ -1,0 +1,468 @@
+{% extends "base.html" %}
+{% block title %}Revisión · {{ document.original_filename }}{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block content %}
+  <div class="review-split">
+    <div>
+      <section class="panel">
+        <h1>Revisión de documento</h1>
+        <p class="review-nav">
+          {% if previous_document %}
+            <a class="button" href="{% url 'documents:detail' previous_document.pk %}">← Anterior</a>
+          {% endif %}
+          <a href="{% url 'documents:list' %}?state=pending">Pendientes de revisión</a>
+          {% if next_document %}
+            <a class="button" href="{% url 'documents:detail' next_document.pk %}">Siguiente →</a>
+          {% endif %}
+        </p>
+
+        {% if certificate is not None and can_review and certificate.review_status != "approved" and certificate.review_status != "rejected" %}
+          <h3>Decisión</h3>
+          {% if certificate.review_status == "pending" %}
+          <form method="post" action="{% url 'documents:validate' document.pk %}" class="inline-form">
+            {% csrf_token %}
+            <button type="submit" class="button" aria-label="Marcar el certificado como validado">Validar</button>
+          </form>
+          {% endif %}
+          <form method="post" action="{% url 'documents:approve' document.pk %}" class="inline-form">
+            {% csrf_token %}
+            <button type="submit" class="button" aria-label="Aprobar el certificado extraído">Aprobar</button>
+          </form>
+          <form method="post" action="{% url 'documents:reject' document.pk %}" class="inline-form">
+            {% csrf_token %}
+            <input type="text" name="reason" placeholder="Motivo del rechazo" required aria-label="Motivo del rechazo">
+            <button type="submit" class="button danger" aria-label="Rechazar el certificado con el motivo indicado">Rechazar</button>
+          </form>
+          <form method="post" action="{% url 'documents:reprocess' document.pk %}" class="inline-form reprocess-form">
+            {% include "documents/_reprocess_form.html" %}
+          </form>
+          <form method="post" action="{% url 'documents:re_extract' document.pk %}" class="inline-form"
+                onsubmit="return confirm('¿Re-extraer los datos con el modelo? Puede tardar ~1 minuto.');">
+            {% csrf_token %}
+            <button type="submit" class="button" aria-label="Volver a ejecutar la extracción directamente">Re-extraer</button>
+          </form>
+        {% elif certificate is not None and can_review %}
+          <form method="post" action="{% url 'documents:reprocess' document.pk %}" class="inline-form reprocess-form">
+            {% include "documents/_reprocess_form.html" %}
+          </form>
+          <form method="post" action="{% url 'documents:re_extract' document.pk %}" class="inline-form"
+                onsubmit="return confirm('¿Re-extraer los datos con el modelo? Puede tardar ~1 minuto.');">
+            {% csrf_token %}
+            <button type="submit" class="button" aria-label="Volver a ejecutar la extracción directamente">Re-extraer</button>
+          </form>
+        {% endif %}
+
+        <p>
+          <strong>{{ document.original_filename }}</strong> —
+          Estado:
+          {% if document.processing_state == "pending_review" or document.processing_state == "approved" or document.processing_state == "rejected" or document.processing_state == "error" %}
+            {{ document.get_processing_state_display }}
+          {% else %}
+            <span class="processing-badge">{{ document.get_processing_state_display }}</span>
+          {% endif %}
+          {% if document.error_reason %}<br><span class="form-error">{{ document.error_reason }}</span>{% endif %}
+        </p>
+        <p>
+          Método de texto: {{ document.get_text_method_display|default:"—" }} ·
+          Páginas: {{ document.page_count|default:"—" }} ·
+          Huella: <code>{{ document.fingerprint|slice:":12" }}…</code>
+          {% if paperless_url %}· <a href="{{ paperless_url }}" target="_blank" rel="noopener">Ver original en Paperless</a>{% endif %}
+        </p>
+
+        {% if certificate is None %}
+          <p class="form-error">Este documento no tiene datos extraídos.</p>
+          {% if can_review %}
+            <form method="post" action="{% url 'documents:reprocess' document.pk %}" class="reprocess-form">
+              {% include "documents/_reprocess_form.html" %}
+            </form>
+          {% endif %}
+        {% else %}
+          <h2>Datos extraídos</h2>
+          {% if unresolved_catalog %}
+            <p><span class="catalog-badge">Catálogo pendiente</span>
+              <span class="muted">Literales sin resolver:{% for f in unresolved_catalog %} {{ f }}{% if not forloop.last %}, {% endif %}{% endfor %}.</span>
+            </p>
+          {% endif %}
+          {% if unverified_labels %}
+            <p><span class="unverified-badge">Sin verificar</span>
+              <span class="muted">Campos extraídos sin evidencia verificable o por fallback:{% for field, label in unverified_labels %} {{ label }}{% if not forloop.last %}, {% endif %}{% endfor %}. Editar o validar los limpia.</span>
+            </p>
+          {% endif %}
+          {% if reextract_diff %}
+            <div class="panel">
+              <h3>Cambios tras re-extraer</h3>
+              <table class="data-table">
+                <thead><tr><th>Campo</th><th>Antes</th><th>Ahora</th></tr></thead>
+                <tbody>
+                  {% for change in reextract_diff %}
+                    <tr><td>{{ change.label }}</td><td>{{ change.before }}</td><td><strong>{{ change.after }}</strong></td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% endif %}
+          {% if certificate.review_status != "approved" and certificate.review_status != "rejected" %}
+            {% if reason_items %}
+              <ul class="review-reasons">
+                {% for item in reason_items %}
+                  <li>
+                    <strong>{{ item.label }}</strong> — {{ item.explanation }}
+                    <a href="#datos">Ver campos</a>
+                    {% if not item.known %}
+                      <details class="reason-code"><summary>Ver código</summary><code>{{ item.code }}</code></details>
+                    {% endif %}
+                  </li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <p class="no-observations">Sin observaciones.</p>
+            {% endif %}
+          {% endif %}
+          {% if certificate.duplicate_of %}
+            <p class="warn">⚠ Posible duplicado de
+              <a href="{% url 'documents:detail' certificate.duplicate_of.document_id %}">{{ certificate.duplicate_of.document.original_filename }}</a>
+              — {{ certificate.duplicate_of.student_name|default:"sin nombre" }}.
+              Verificá antes de aprobar.</p>
+          {% endif %}
+
+          <form method="post" action="{% url 'documents:edit' document.pk %}" id="cert-form">
+            {% csrf_token %}
+            <table class="data-table review-fields{% if editing %} is-editing{% endif %}" id="datos">
+              <tbody>
+                <tr id="f-student">
+                  <th>Alumno</th>
+                  <td class="cell-view">{{ certificate.student_name|default:"—" }}{% if "student_name" in certificate.unverified_fields %} <span class="unverified-badge">sin verificar</span>{% endif %}{% if not certificate.student_name or "student_name" in certificate.unverified_fields %}{% include "documents/_teach_alias.html" with alias_field="student_name" %}{% endif %}</td>
+                  <td class="cell-edit">{{ form.student_name }}</td>
+                </tr>
+                <tr id="f-language">
+                  <th>Idioma</th>
+                  <td class="cell-view">
+                    {% if certificate.language %}
+                      {{ certificate.language.name }}
+                    {% else %}
+                      {{ certificate.language_literal|default:"—" }}
+                      {% if certificate.language_literal and can_review %}
+                        <a class="button" href="{% url 'catalog:resolve' %}?document={{ document.pk }}&field=language">Resolver</a>
+                      {% endif %}
+                    {% endif %}
+                    {% if "language_literal" in certificate.unverified_fields %} <span class="unverified-badge">sin verificar</span>{% endif %}{% if warnings.language_literal %} <a class="warn" href="#f-language">⚠ {{ warnings.language_literal }}</a>{% endif %}{% if not certificate.language_literal or "language_literal" in certificate.unverified_fields %}{% include "documents/_teach_alias.html" with alias_field="language" %}{% endif %}
+                  </td>
+                  <td class="cell-edit">
+                    <div class="edit-stack">
+                      <label>Catálogo{{ form.language }}</label>
+                      <label>Texto literal{{ form.language_literal }}</label>
+                    </div>
+                  </td>
+                </tr>
+                <tr id="f-entity">
+                  <th>Entidad certificadora</th>
+                  <td class="cell-view">
+                    {% if certificate.entity %}
+                      <a href="{% url 'catalog:entity_detail' certificate.entity.pk %}">{{ certificate.entity.name }}</a>
+                    {% else %}
+                      {{ certificate.entity_literal|default:"—" }}
+                      {% if certificate.entity_literal and can_review %}
+                        <a class="button" href="{% url 'catalog:resolve' %}?document={{ document.pk }}&field=entity">Resolver</a>
+                      {% endif %}
+                    {% endif %}
+                    {% if "entity_literal" in certificate.unverified_fields %} <span class="unverified-badge">sin verificar</span>{% endif %}{% if warnings.entity_literal %} <a class="warn" href="#f-entity">⚠ {{ warnings.entity_literal }}</a>{% endif %}{% if not certificate.entity_literal or "entity_literal" in certificate.unverified_fields %}{% include "documents/_teach_alias.html" with alias_field="entity" %}{% endif %}
+                  </td>
+                  <td class="cell-edit">
+                    <div class="edit-stack">
+                      <label>Catálogo{{ form.entity }}</label>
+                      <label>Texto literal{{ form.entity_literal }}</label>
+                    </div>
+                  </td>
+                </tr>
+                <tr>
+                  <th>Organismo emisor</th>
+                  <td class="cell-view">{{ certificate.issuing_body_literal|default:"—" }}{% if "issuing_body_literal" in certificate.unverified_fields %} <span class="unverified-badge">sin verificar</span>{% endif %}{% if not certificate.issuing_body_literal or "issuing_body_literal" in certificate.unverified_fields %}{% include "documents/_teach_alias.html" with alias_field="issuing_body" %}{% endif %}</td>
+                  <td class="cell-edit">{{ form.issuing_body_literal }}</td>
+                </tr>
+                <tr>
+                  <th>Centro de examen</th>
+                  <td class="cell-view">{{ certificate.test_center_literal|default:"—" }}{% if "test_center_literal" in certificate.unverified_fields %} <span class="unverified-badge">sin verificar</span>{% endif %}{% if not certificate.test_center_literal or "test_center_literal" in certificate.unverified_fields %}{% include "documents/_teach_alias.html" with alias_field="test_center" %}{% endif %}</td>
+                  <td class="cell-edit">{{ form.test_center_literal }}</td>
+                </tr>
+                <tr>
+                  <th>Examen / certificado</th>
+                  <td class="cell-view">
+                    {% if certificate.exam %}
+                      {{ certificate.exam.name }}
+                      {% if certificate.exam.entity %}
+                        <a class="muted" href="{% url 'catalog:entity_detail' certificate.exam.entity.pk %}">({{ certificate.exam.entity.name }})</a>
+                      {% endif %}
+                    {% else %}
+                      {{ certificate.exam_literal|default:"—" }}
+                      {% if certificate.exam_literal and can_review %}
+                        <a class="button" href="{% url 'catalog:resolve' %}?document={{ document.pk }}&field=exam">Resolver</a>
+                      {% endif %}
+                    {% endif %}
+                    {% if "exam_literal" in certificate.unverified_fields %} <span class="unverified-badge">sin verificar</span>{% endif %}{% if not certificate.exam_literal or "exam_literal" in certificate.unverified_fields %}{% include "documents/_teach_alias.html" with alias_field="exam" %}{% endif %}
+                  </td>
+                  <td class="cell-edit">
+                    <div class="edit-stack">
+                      <label>Catálogo{{ form.exam }}</label>
+                      <label>Texto literal{{ form.exam_literal }}</label>
+                    </div>
+                  </td>
+                </tr>
+                <tr>
+                  <th>Nivel literal</th>
+                  <td class="cell-view">{{ certificate.level_literal|default:"—" }}{% if "level_literal" in certificate.unverified_fields %} <span class="unverified-badge">sin verificar</span>{% endif %}{% if not certificate.level_literal or "level_literal" in certificate.unverified_fields %}{% include "documents/_teach_alias.html" with alias_field="level" %}{% endif %}</td>
+                  <td class="cell-edit">{{ form.level_literal }}</td>
+                </tr>
+                <tr>
+                  <th>Nivel MCER</th>
+                  <td class="cell-view">{{ certificate.cefr_level|default:"—" }}{% if certificate.cefr_source %} <small>({{ certificate.get_cefr_source_display }})</small>{% endif %}</td>
+                  <td class="cell-edit">{{ form.cefr_level }}</td>
+                </tr>
+                <tr>
+                  <th>Equivalencia UV L2</th>
+                  <td class="cell-view">{{ certificate.equivalence|default:"—" }}</td>
+                  <td class="cell-edit">{{ form.equivalence }}</td>
+                </tr>
+                <tr>
+                  <th>Puntuación</th>
+                  <td class="cell-view">{{ certificate.score_literal|default:"—" }}{% if "score_literal" in certificate.unverified_fields %} <span class="unverified-badge">sin verificar</span>{% endif %}{% if not certificate.score_literal or "score_literal" in certificate.unverified_fields %}{% include "documents/_teach_alias.html" with alias_field="score" %}{% endif %}</td>
+                  <td class="cell-edit">{{ form.score_literal }}</td>
+                </tr>
+                <tr>
+                  <th>Fecha de expedición</th>
+                  <td class="cell-view">{{ certificate.issue_date|date:"Y-m-d"|default:"—" }}{% if "issue_date" in certificate.unverified_fields %} <span class="unverified-badge">sin verificar</span>{% endif %}{% if not certificate.issue_date or "issue_date" in certificate.unverified_fields %}{% include "documents/_teach_alias.html" with alias_field="issue_date" %}{% endif %}</td>
+                  <td class="cell-edit">{{ form.issue_date }}</td>
+                </tr>
+                <tr>
+                  <th>Fecha de examen</th>
+                  <td class="cell-view">{{ certificate.exam_date|date:"Y-m-d"|default:"—" }}</td>
+                  <td class="cell-edit">{{ form.exam_date }}</td>
+                </tr>
+                <tr>
+                  <th>Fecha de resultado</th>
+                  <td class="cell-view">{{ certificate.result_date|date:"Y-m-d"|default:"—" }}</td>
+                  <td class="cell-edit">{{ form.result_date }}</td>
+                </tr>
+                <tr id="f-dates">
+                  <th>Fecha detectada</th>
+                  <td class="cell-view">{{ certificate.detected_date|date:"Y-m-d"|default:"—" }}{% if warnings.dates %} <a class="warn" href="#f-dates">⚠ {{ warnings.dates }}</a>{% endif %}</td>
+                  <td class="cell-edit">{{ form.detected_date }}</td>
+                </tr>
+                <tr>
+                  <th>Código de certificado</th>
+                  <td class="cell-view">{{ certificate.certificate_code|default:"—" }}{% if "certificate_code" in certificate.unverified_fields %} <span class="unverified-badge">sin verificar</span>{% endif %}{% if not certificate.certificate_code or "certificate_code" in certificate.unverified_fields %}{% include "documents/_teach_alias.html" with alias_field="certificate_code" %}{% endif %}</td>
+                  <td class="cell-edit">{{ form.certificate_code }}</td>
+                </tr>
+                <tr id="f-confidence">
+                  <th>Confianza</th>
+                  <td colspan="2">
+                    {% if confidence %}
+                      <span class="confidence-value">{{ confidence.percent }}%</span>
+                      <span class="confidence-badge band-{{ confidence.band }}">{{ confidence.band_label }}</span>
+                      <details class="confidence-raw"><summary>Valor</summary><code>{{ confidence.raw }}</code></details>
+                    {% else %}
+                      No disponible
+                    {% endif %}
+                    {% if warnings.confidence %} <a class="warn" href="#f-confidence">⚠ {{ warnings.confidence }}</a>{% endif %}
+                    {% if certificate.format_score is not None %}
+                      <div class="format-score">
+                        Formato: <strong>{{ certificate.format_score|floatformat:2 }}</strong>
+                        {% if certificate.format_cohort %}<span class="muted">· {{ certificate.format_cohort }}</span>{% endif %}
+                      </div>
+                    {% endif %}
+                  </td>
+                </tr>
+                <tr>
+                  <th>Estado de revisión</th>
+                  <td colspan="2">{{ certificate.get_review_status_display }}</td>
+                </tr>
+              </tbody>
+            </table>
+
+            {% if can_review %}
+              <p class="form-actions">
+                {% if editing %}
+                  <button type="submit" class="button" aria-label="Guardar los cambios manuales">Guardar cambios</button>
+                  <a class="button" href="{% url 'documents:detail' document.pk %}#datos">Cancelar</a>
+                {% else %}
+                  <a class="button" href="{% url 'documents:detail' document.pk %}?edit=1#datos">Editar</a>
+                {% endif %}
+              </p>
+            {% endif %}
+          </form>
+
+          {% if can_review %}
+            {% for teach_field in teach_alias_fields %}
+              <form id="teach-{{ document.pk }}-{{ teach_field }}" method="post" action="{% url 'documents:teach_alias' document.pk %}" class="inline-form">
+                {% csrf_token %}
+              </form>
+            {% endfor %}
+          {% endif %}
+
+          {% if warnings.document %}<p class="warn">⚠ {{ warnings.document }}</p>{% endif %}
+          {% if warnings.fields %}<p class="warn">⚠ <a href="#datos">{{ warnings.fields }}</a></p>{% endif %}
+
+          {% if review_ui_enabled %}
+          <h3>Veracidad</h3>
+          {% if veracity %}
+            <p>
+              <span class="veracity-badge band-{{ veracity.band }}">Veracidad {{ veracity.percent }}% · {{ veracity.band_label }}</span>
+              <span class="muted">Puntuación de revisión, no prueba de autenticidad{% if veracity_weights_version %} · pesos {{ veracity_weights_version }}{% endif %}</span>
+            </p>
+            {% if veracity_items %}
+              <ul class="veracity-breakdown">
+                {% for item in veracity_items %}
+                  <li>
+                    <strong>{{ item.label }}</strong>: {{ item.percent }}%
+                    {% if item.weakest %}<span class="warn">(componente más débil)</span>{% endif %}
+                  </li>
+                {% endfor %}
+              </ul>
+            {% endif %}
+          {% else %}
+            <p class="muted">Veracidad no disponible.</p>
+          {% endif %}
+          {% endif %}
+
+          {% if certificate.verification_status != "none" or can_review %}
+            <h3>Verificación en origen</h3>
+            <p>
+              <span class="unverified-badge">{{ certificate.get_verification_status_display }}</span>
+              {% if certificate.verification_code %}<span class="muted">Código: <code>{{ certificate.verification_code }}</code></span>{% endif %}
+              {% if certificate.verification_url %}
+                <a href="{{ certificate.verification_url }}" target="_blank" rel="noopener">Abrir portal de verificación</a>
+              {% endif %}
+              {% if certificate.entity.verification_portal_url %}
+                <a href="{{ certificate.entity.verification_portal_url }}" target="_blank" rel="noopener">Consultar en el portal del emisor</a>
+              {% endif %}
+            </p>
+            {% if certificate.source_comparison.fields %}
+              <table class="data-table source-comparison">
+                <thead>
+                  <tr><th>Campo</th><th>Extraído del certificado</th><th>Devuelto por el origen</th><th>Coincide</th></tr>
+                </thead>
+                <tbody>
+                  {% for field, row in certificate.source_comparison.fields.items %}
+                    <tr>
+                      <td>{{ field }}</td>
+                      <td>{{ row.expected|default:"—" }}</td>
+                      <td>{{ row.actual|default:"—" }}</td>
+                      <td>{% if row.match %}Sí{% else %}<span class="unverified-badge">No</span>{% endif %}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+              {% if certificate.source_comparison.status == "mismatch" %}
+                <p class="warn">El origen devolvió datos que no coinciden con el certificado: revisa los campos marcados.</p>
+              {% endif %}
+            {% endif %}
+            {% if certificate.verified_by %}
+              <p class="muted">Confirmado por {{ certificate.verified_by.username }} el {{ certificate.verified_at|date:"Y-m-d H:i" }}</p>
+            {% endif %}
+            {% if certificate.verification_evidence.auto_check %}
+              <p class="muted">Chequeo automático: {{ certificate.verification_evidence.auto_check.detail }} ({{ certificate.verification_evidence.auto_check.checked_at|slice:":10" }})</p>
+              {% if certificate.verification_evidence.auto_check.evidence.url %}
+                <p class="muted">Consulta realizada: <code>{{ certificate.verification_evidence.auto_check.evidence.url }}</code></p>
+              {% endif %}
+              {% with pdf=certificate.verification_evidence.auto_check.evidence.pdf %}
+                {% if pdf %}
+                  <ul class="muted">
+                    {% if pdf.pages %}<li>Documento devuelto por el origen: {{ pdf.pages }} página{{ pdf.pages|pluralize }}</li>{% endif %}
+                    {% if pdf.title %}<li>Título: {{ pdf.title }}</li>{% endif %}
+                    {% if pdf.author %}<li>Autor/firma: {{ pdf.author }}</li>{% endif %}
+                    <li>Huella del PDF: <code>{{ pdf.sha256 }}</code></li>
+                    {% if pdf.code_found_in_document == False %}<li class="warn">El código consultado no aparece en el texto del documento devuelto</li>{% endif %}
+                  </ul>
+                {% endif %}
+              {% endwith %}
+            {% endif %}
+            {% if can_review %}
+              <form method="post" action="{% url 'documents:verify_now' document.pk %}" class="inline-form">
+                {% csrf_token %}
+                <button type="submit" class="button">Verificar ahora</button>
+              </form>
+              <form method="post" action="{% url 'documents:verify_source' document.pk %}" class="inline-form">
+                {% csrf_token %}
+                {% if certificate.verification_status == "manually_confirmed" %}
+                  <input type="hidden" name="action" value="unconfirm">
+                  <button type="submit" class="link-button">Quitar confirmación</button>
+                {% else %}
+                  <input type="hidden" name="action" value="confirm">
+                  <button type="submit" class="button">Verificado en origen</button>
+                {% endif %}
+              </form>
+            {% endif %}
+          {% endif %}
+
+          {% if certificate.evidence %}
+            <h3>Evidencia</h3>
+            <ul>
+              {% for field, ev in certificate.evidence.items %}
+                <li><strong>{{ field }}</strong> (pág. {{ ev.page|default:"?" }}): “{{ ev.quote }}”</li>
+              {% endfor %}
+            </ul>
+          {% endif %}
+
+          <p>
+            <a class="button" href="{% url 'documents:history' document.pk %}">Ver historial</a>
+            {% if can_review %}<a class="button" href="{% url 'documents:field_aliases' %}">Aliases de campos</a>{% endif %}
+            {% if can_review %}<a class="button" href="{% url 'documents:format_profiles' %}">Perfiles de formato</a>{% endif %}
+            {% if can_review %}<a class="button" href="{% url 'documents:verifier_configs' %}">Verificadores</a>{% endif %}
+            {% if document.paperless_document_id %}
+              <a class="button" href="{% url 'documents:original' document.pk %}" target="_blank" rel="noopener">Abrir original</a>
+            {% endif %}
+            {% if can_delete %}
+              <a class="button danger" href="{% url 'documents:delete' document.pk %}" aria-label="Eliminar el documento y sus datos">Eliminar</a>
+            {% endif %}
+          </p>
+
+          {% if manual_field_labels and can_review %}
+            <h3>Campos protegidos (editados manualmente)</h3>
+            <p class="muted">Estos campos no se sobrescriben al reprocesar. Liberá los que quieras volver a extraer:</p>
+            <ul>
+              {% for field, label in manual_field_labels %}
+                <li>
+                  {{ label }}
+                  <form method="post" action="{% url 'documents:release_field' document.pk %}" class="inline-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="field" value="{{ field }}">
+                    <button type="submit" class="link-button">Liberar</button>
+                  </form>
+                </li>
+              {% endfor %}
+            </ul>
+          {% endif %}
+
+        {% endif %}
+      </section>
+    </div>
+
+    <div class="review-doc">
+      {% if document.paperless_document_id %}
+        <iframe src="{% url 'documents:original' document.pk %}" title="Documento original"></iframe>
+      {% else %}
+        <section class="panel"><p>Este documento no tiene original disponible.</p></section>
+      {% endif %}
+    </div>
+  </div>
+  {% if not editing %}
+  <script>
+    (function () {
+      var initialState = "{{ document.processing_state }}";
+      var transient = ["received", "stored", "text_ready", "extracted", "classified"];
+      if (transient.indexOf(initialState) === -1) return;
+      var url = "{% url 'documents:status' document.pk %}";
+      var timer = setInterval(function () {
+        fetch(url, { headers: { "Accept": "application/json" } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (data && data.state !== initialState) {
+              clearInterval(timer);
+              window.location.reload();
+            }
+          })
+          .catch(function () {});
+      }, 5000);
+    })();
+  </script>
+  {% endif %}
+{% endblock %}
