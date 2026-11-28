@@ -272,6 +272,15 @@ Offline extraction evaluation storage:
 Single-row watermark tracking the Paperless-ngx document-id sync cursor,
 so the periodic sync does not rescan the whole document store.
 
+### `InboxIngest`
+
+Deduplication registry for the watched inbox folder(s). One row per
+`(path)` records the file's `size`/`mtime_ns` signature, `status`
+(`ingested`/`failed`), `attempts`, `last_error`, and the resulting
+`document` FK. The watcher never modifies inbox files; it skips any file
+whose signature matches an `ingested` row, retries `failed` rows until
+`inbox_max_attempts`, and reprocesses files whose signature changed.
+
 ## Reports (`reports`)
 
 ### `ReportJob`

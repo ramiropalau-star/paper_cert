@@ -1,7 +1,13 @@
 from django.contrib import admin
 
 from core.admin import AdminRoleRequiredMixin
-from documents.models import Certificate, Document, DocumentPage, ReviewEvent
+from documents.models import (
+    Certificate,
+    Document,
+    DocumentPage,
+    InboxIngest,
+    ReviewEvent,
+)
 
 
 class DocumentPageInline(admin.TabularInline):
@@ -94,4 +100,31 @@ class ReviewEventAdmin(AdminRoleRequiredMixin, admin.ModelAdmin):
         return False
 
     def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(InboxIngest)
+class InboxIngestAdmin(AdminRoleRequiredMixin, admin.ModelAdmin):
+    list_display = ("path", "status", "attempts", "processed_at")
+    list_filter = ("status", "processed_at")
+    search_fields = ("path", "last_error", "document__original_filename")
+    readonly_fields = (
+        "path",
+        "size",
+        "mtime_ns",
+        "status",
+        "attempts",
+        "last_error",
+        "document",
+        "first_seen_at",
+        "processed_at",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
         return False

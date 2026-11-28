@@ -641,3 +641,37 @@ class FieldLabelAlias(models.Model):
         self.normalized_alias = normalize_alias_text(self.alias)
         self.scope_key = "global" if self.scope_entity_id is None else str(self.scope_entity_id)
         super().save(*args, **kwargs)
+
+
+class InboxIngest(models.Model):
+    """Registry of files already picked up from an inbox folder.
+
+    The watcher never moves or deletes inbox files; this table is the
+    deduplication record that lets it skip files it already handled.
+    """
+
+    class Status(models.TextChoices):
+        INGESTED = "ingested", "Ingresado"
+        FAILED = "failed", "Fallido"
+
+    path = models.CharField(max_length=1024, unique=True)
+    size = models.PositiveBigIntegerField(default=0)
+    mtime_ns = models.BigIntegerField(default=0)
+    status = models.CharField(max_length=10, choices=Status.choices, db_index=True)
+    attempts = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True)
+    document = models.ForeignKey(
+        Document,
+        related_name="inbox_ingests",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+    )
+    first_seen_at = models.DateTimeField(auto_now_add=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-processed_at"]
+
+    def __str__(self) -> str:
+        return self.path

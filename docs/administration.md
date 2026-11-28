@@ -69,7 +69,15 @@ Roles are seeded idempotently with
 `/admin-panel/configuracion/` (admin) edits a subset of `APP_*`
 parameters without redeploying: Ollama URL/model/timeouts/retries,
 fallback model, OCR settings, Paperless/n8n endpoints and timeouts,
-confidence and format thresholds, feature flags, inbox/sync timings.
+confidence and format thresholds, feature flags, inbox/sync timings —
+including the watched inbox folders themselves (`inbox_dir`,
+`inbox_extra_dirs`, `inbox_exclude_names`, `inbox_recursive`,
+`inbox_poll_seconds`, `inbox_settle_seconds`, `inbox_max_attempts`). Inbox path changes apply
+to the `watcher` service on its next poll because it shares the settings
+cache; the path must exist inside the watcher container (mount local
+directories or network shares there — see `docs/operations.md`).
+`allowed_networks` (CIDR list) restricts which IP ranges can reach the
+web UI at all — see `docs/security.md`.
 
 How it works:
 

@@ -147,12 +147,24 @@ See `docs/operations.md`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `APP_INBOX_DIR` | `/data/inbox` | Watched folder (`./inbox` bind mount). |
+| `APP_INBOX_DIR` | `/data/inbox` | Primary watched folder (`./inbox` bind mount). Editable at runtime. |
+| `APP_INBOX_EXTRA_DIRS` | — | Comma-separated extra watched folders (local or mounted network shares). Editable at runtime. |
 | `APP_INBOX_POLL_SECONDS` | `10` | Inbox poll interval. |
 | `APP_INBOX_SETTLE_SECONDS` | `2` | Seconds a file must keep stable size+mtime before intake reads it. |
+| `APP_INBOX_RECURSIVE` | `true` | Scan subdirectories of each inbox root. |
+| `APP_INBOX_MAX_ATTEMPTS` | `3` | Processing attempts per file before it is skipped until it changes. |
+| `APP_INBOX_EXCLUDE_NAMES` | `processed,failed` | Comma-separated file/dir names skipped at any depth (legacy intake dirs). |
 | `APP_RECOVERY_INTERVAL_SECONDS` | `60` | Watcher recovery loop interval (`0` disables). |
 | `APP_RECOVERY_STALE_SECONDS` | `1800` | Age before an item counts as stuck. |
 | `APP_RECOVERY_MAX_ATTEMPTS` | `3` | Attempts before `recovery_attempts_exhausted`. |
+
+## Network access
+
+See `docs/security.md`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `APP_ALLOWED_NETWORKS` | — | Comma-separated CIDRs/plain IPs allowed to use the web UI; empty allows all. Editable at runtime. `/internal/*`, `/healthz` and `/readyz` are always exempt. |
 
 ## Email
 
@@ -275,7 +287,7 @@ How it works:
   cache is repopulated lazily on first read).
 
 Not editable at runtime (shown read-only): values bound into Django
-settings at startup (`media_root`, `report_output_dir`, `inbox_dir`,
+settings at startup (`media_root`, `report_output_dir`,
 `cache_dir`, all `APP_EMAIL_*`) and secrets (`*_token`, `*_password`,
 `*_secret` — rendered as `•••`, never editable through the UI). Change
 those in `.env` and restart the `app` container.

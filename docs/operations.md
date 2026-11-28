@@ -323,10 +323,37 @@ Documents enter the pipeline through any of these paths; all of them end in
 the same dedup → Paperless storage → n8n → review flow.
 
 1. **Web upload** — `Subir certificado` accepts multiple files per request.
-2. **Inbox folder** — copy files into `./inbox/` on the host. The `watcher`
-   service polls `APP_INBOX_DIR` (default every `APP_INBOX_POLL_SECONDS=10`s),
-   ingests them through the normal pipeline, and moves them to
-   `inbox/processed/` or `inbox/failed/`.
+2. **Inbox folder(s)** — copy files into `./inbox/` on the host, or into
+   any extra watched folder (local path or a mounted Samba/NTFS share —
+   see below). The `watcher` service polls every
+   `APP_INBOX_POLL_SECONDS` (default 10s), scans `APP_INBOX_DIR`
+   recursively when `APP_INBOX_RECURSIVE=true` (default), and also scans
+   every path in `APP_INBOX_EXTRA_DIRS` (comma-separated). Entries named
+   in `APP_INBOX_EXCLUDE_NAMES` (default `processed,failed`) are skipped
+   at any depth — this keeps the legacy `inbox/processed/` and
+   `inbox/failed/` folders out of the scan. The inbox is
+   **read-only**: files are never moved, renamed or deleted — the
+   `InboxIngest` table records each processed path+size+mtime so every
+   file is ingested once. Failed files are retried on later scans until
+   `APP_INBOX_MAX_ATTEMPTS` (default 3). All of these are editable at
+   runtime from `/admin-panel/configuracion/` — the watcher shares the
+   settings cache, so changes apply on the next poll without restart.
+
+   **Network shares (Samba/NTFS):** mount the share into the `watcher`
+   container and point the setting at the mount path, e.g. add to the
+   `watcher` service in `compose.yaml`:
+
+   ```yaml
+   volumes:
+     - ./inbox:/data/inbox
+     - //servidor/compartido/certificados:/mnt/samba/inbox:ro
+   ```
+
+   then set `inbox_dir` (or add `/mnt/samba/inbox` to
+   `inbox_extra_dirs`) in the admin panel. Increase
+   `APP_INBOX_SETTLE_SECONDS` (e.g. 10–30s) for network copies so a file
+   is only read once its size and mtime stop changing. The mount can be
+   `:ro` — the app never writes to the inbox.
 3. **Paperless-ngx** — upload through the Paperless UI (requires the
    optional loopback port mapping above) or its `consume` folder. A
    Paperless workflow fires a webhook on *Document Added* to

@@ -1,15 +1,22 @@
-"""Watched-folder intake: pick up dropped files and run the normal pipeline."""
+"""Watched-folder intake: pick up dropped files and run the normal pipeline.
+
+The inbox is treated as read-only: files are never moved, renamed or
+deleted. ``InboxIngest`` rows act as the deduplication registry so each
+file is processed once per (path, size, mtime) signature.
+"""
 
 from __future__ import annotations
 
 import logging
 import mimetypes
-import shutil
+import os
 import time
 from pathlib import Path
 
 from django.conf import settings
+from django.utils import timezone
 
+from documents.models import InboxIngest
 from documents.services.intake import process_upload
 from documents.services.validation import ALLOWED_EXTENSIONS
 
@@ -17,18 +24,27 @@ logger = logging.getLogger(__name__)
 
 # path -> (size, mtime_ns, first_seen_monotonic)
 _settle_seen: dict[str, tuple[int, int, float]] = {}
+_missing_warned: set[str] = set()
 
 
-def _is_settled(path: Path, settle_seconds: float, now: float) -> bool:
+def inbox_roots(inbox_dir: Path | str | None = None) -> list[Path]:
+    """Configured inbox roots: primary ``inbox_dir`` plus ``inbox_extra_dirs``."""
+    roots = [Path(inbox_dir) if inbox_dir else Path(settings.APP["inbox_dir"])]
+    seen = {str(roots[0])}
+    for extra in settings.APP.get("inbox_extra_dirs") or []:
+        path = Path(extra)
+        if str(path) not in seen:
+            seen.add(str(path))
+            roots.append(path)
+    return roots
+
+
+def _is_settled(
+    key: str, signature: tuple[int, int], settle_seconds: float, now: float
+) -> bool:
     """True when the file's size and mtime stayed unchanged for the window."""
     if settle_seconds <= 0:
         return True
-    try:
-        stat = path.stat()
-    except OSError:
-        return False
-    signature = (stat.st_size, stat.st_mtime_ns)
-    key = str(path)
     seen = _settle_seen.get(key)
     if seen is None or seen[:2] != signature:
         _settle_seen[key] = (*signature, now)
@@ -40,29 +56,86 @@ def _content_type(path: Path) -> str:
     return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
 
 
-def scan_inbox_once(inbox_dir: Path | str | None = None) -> list[str]:
-    """Process every eligible file in the inbox; returns processed filenames."""
-    root = Path(inbox_dir or settings.APP["inbox_dir"])
-    processed_dir = root / "processed"
-    failed_dir = root / "failed"
-    processed_dir.mkdir(parents=True, exist_ok=True)
-    failed_dir.mkdir(parents=True, exist_ok=True)
+def _iter_files(root: Path, recursive: bool, exclude_names: frozenset[str]):
+    """Yield regular files under ``root``, skipping hidden and excluded names."""
+    if not recursive:
+        for path in sorted(root.iterdir()):
+            if (
+                path.is_file()
+                and not path.name.startswith(".")
+                and path.name not in exclude_names
+            ):
+                yield path
+        return
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = sorted(
+            d for d in dirnames if not d.startswith(".") and d not in exclude_names
+        )
+        for name in sorted(filenames):
+            if name.startswith(".") or name in exclude_names:
+                continue
+            yield Path(dirpath) / name
 
-    handled: list[str] = []
+
+def _record_for(path: Path) -> InboxIngest | None:
+    return InboxIngest.objects.filter(path=str(path)).first()
+
+
+def _needs_processing(record: InboxIngest | None, size: int, mtime_ns: int,
+                      max_attempts: int) -> bool:
+    """A file is (re)processed when new, changed, or a retryable failure."""
+    if record is None:
+        return True
+    if record.size != size or record.mtime_ns != mtime_ns:
+        return True
+    if record.status == InboxIngest.Status.INGESTED:
+        return False
+    return record.attempts < max_attempts
+
+
+def scan_inbox_once(inbox_dir: Path | str | None = None) -> list[str]:
+    """Process every eligible file in the inbox; returns handled relpaths."""
     settle_seconds = float(settings.APP.get("inbox_settle_seconds") or 0)
+    recursive = bool(settings.APP.get("inbox_recursive", True))
+    max_attempts = int(settings.APP.get("inbox_max_attempts") or 3)
+    exclude_names = frozenset(settings.APP.get("inbox_exclude_names") or [])
     now = time.monotonic()
-    live_keys = {str(p) for p in root.iterdir() if p.is_file()}
+
+    candidates: list[tuple[Path, Path]] = []
+    live_keys: set[str] = set()
+    for root in inbox_roots(inbox_dir):
+        if not root.is_dir():
+            key = str(root)
+            if key not in _missing_warned:
+                _missing_warned.add(key)
+                logger.warning("Inbox directory %s does not exist", root)
+            continue
+        _missing_warned.discard(str(root))
+        try:
+            for path in _iter_files(root, recursive, exclude_names):
+                live_keys.add(str(path))
+                candidates.append((root, path))
+        except OSError:
+            logger.exception("Could not list inbox directory %s", root)
     for stale in set(_settle_seen) - live_keys:
         _settle_seen.pop(stale, None)
-    for path in sorted(root.iterdir()):
-        if not path.is_file():
-            continue
+
+    handled: list[str] = []
+    for root, path in candidates:
         suffix = path.suffix.lower()
         # Extensionless files are still tried: validation sniffs the bytes
         # and assigns the right extension.
         if suffix and suffix not in ALLOWED_EXTENSIONS:
             continue
-        if not _is_settled(path, settle_seconds, now):
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        signature = (stat.st_size, stat.st_mtime_ns)
+        if not _is_settled(str(path), signature, settle_seconds, now):
+            continue
+        record = _record_for(path)
+        if not _needs_processing(record, stat.st_size, stat.st_mtime_ns, max_attempts):
             continue
         try:
             data = path.read_bytes()
@@ -70,18 +143,27 @@ def scan_inbox_once(inbox_dir: Path | str | None = None) -> list[str]:
             logger.exception("Could not read inbox file %s", path)
             continue
         result = process_upload(data, path.name, _content_type(path))
-        target_dir = failed_dir if result.error else processed_dir
-        destination = target_dir / path.name
-        counter = 1
-        while destination.exists():
-            destination = target_dir / f"{path.stem}-{counter}{path.suffix}"
-            counter += 1
-        shutil.move(str(path), destination)
-        handled.append(path.name)
+        InboxIngest.objects.update_or_create(
+            path=str(path),
+            defaults={
+                "size": stat.st_size,
+                "mtime_ns": stat.st_mtime_ns,
+                "status": (
+                    InboxIngest.Status.FAILED
+                    if result.error
+                    else InboxIngest.Status.INGESTED
+                ),
+                "attempts": (record.attempts + 1) if record else 1,
+                "last_error": result.error,
+                "document": result.document,
+                "processed_at": timezone.now(),
+            },
+        )
+        handled.append(str(path.relative_to(root)))
         if result.error:
-            logger.warning("Inbox file %s failed: %s", path.name, result.error)
+            logger.warning("Inbox file %s failed: %s", path, result.error)
         elif result.duplicate:
-            logger.info("Inbox file %s was a duplicate", path.name)
+            logger.info("Inbox file %s was a duplicate", path)
     return handled
 
 

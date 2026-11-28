@@ -23,7 +23,6 @@ READ_ONLY_KEYS = frozenset(
     {
         "media_root",
         "report_output_dir",
-        "inbox_dir",
         "cache_dir",
         "code_revision",
         "email_backend",
@@ -84,6 +83,32 @@ def _coerce(key: str, raw: str) -> Any:
     return text
 
 
+def _validate_value(key: str, value: Any) -> None:
+    """Extra checks for values whose shape ``_coerce`` cannot verify."""
+    if key == "allowed_networks":
+        import ipaddress
+
+        bad = []
+        for item in value:
+            try:
+                ipaddress.ip_network(str(item), strict=False)
+            except ValueError:
+                bad.append(item)
+        if bad:
+            raise ValidationError(
+                "allowed_networks: entradas no válidas (se esperan CIDR o IP): "
+                + ", ".join(bad)
+            )
+    if key == "inbox_dir" and not str(value).startswith("/"):
+        raise ValidationError("inbox_dir: se esperaba una ruta absoluta.")
+    if key == "inbox_extra_dirs":
+        bad = [item for item in value if not str(item).startswith("/")]
+        if bad:
+            raise ValidationError(
+                "inbox_extra_dirs: todas las rutas deben ser absolutas."
+            )
+
+
 def _push_cache(key: str, value: Any) -> None:
     cache.set(f"{CACHE_PREFIX}{key}", value, timeout=None)
 
@@ -93,6 +118,7 @@ def save_override(key: str, raw_value: str, user) -> ProgramSetting:
     if not is_editable(key):
         raise ValidationError(f"{key}: este parámetro no es editable en caliente.")
     value = _coerce(key, raw_value)
+    _validate_value(key, value)
     setting, _ = ProgramSetting.objects.update_or_create(
         key=key, defaults={"value": value, "updated_by": user}
     )
