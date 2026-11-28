@@ -188,9 +188,7 @@ def verifier_config_list(request):
             config.http_method = (request.POST.get("http_method") or "GET").upper()
             config.params_template = request.POST.get("params_template", "")
             config.body_template = request.POST.get("body_template", "")
-            config.outcome_map = _json_field(
-                request.POST.get("outcome_map", ""), "outcome_map"
-            )
+            config.outcome_map = _json_field(request.POST.get("outcome_map", ""), "outcome_map")
             # auth references credential env vars — admin-only surface.
             if can_manage_users(request.user):
                 config.auth = _json_field(request.POST.get("auth", ""), "auth")
@@ -262,9 +260,7 @@ def convocatoria_list(request):
                     close_previous=close_previous,
                 )
                 if close_previous:
-                    messages.success(
-                        request, "Convocatoria creada; la anterior quedó cerrada."
-                    )
+                    messages.success(request, "Convocatoria creada; la anterior quedó cerrada.")
                 else:
                     messages.success(
                         request,

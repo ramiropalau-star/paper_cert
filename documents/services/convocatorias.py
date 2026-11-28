@@ -19,9 +19,7 @@ def current_convocatoria() -> Convocatoria | None:
     return Convocatoria.objects.filter(closed_at__isnull=True).order_by("-created_at").first()
 
 
-def create_convocatoria(
-    name: str, *, user=None, close_previous: bool = True
-) -> Convocatoria:
+def create_convocatoria(name: str, *, user=None, close_previous: bool = True) -> Convocatoria:
     """Create a convocatoria, optionally closing currently open ones.
 
     Must run inside a transaction when called alongside other writes;
@@ -32,9 +30,7 @@ def create_convocatoria(
         raise ValueError("Convocatoria name is required")
     with transaction.atomic():
         if close_previous:
-            Convocatoria.objects.filter(closed_at__isnull=True).update(
-                closed_at=timezone.now()
-            )
+            Convocatoria.objects.filter(closed_at__isnull=True).update(closed_at=timezone.now())
         return Convocatoria.objects.create(name=name, created_by=user)
 
 
@@ -56,9 +52,7 @@ def reopen_convocatoria(convocatoria_id: int) -> Convocatoria:
     return convocatoria
 
 
-def reassign_document_convocatoria(
-    document: Document, convocatoria_id: int | None
-) -> Document:
+def reassign_document_convocatoria(document: Document, convocatoria_id: int | None) -> Document:
     """Reassign the document to the specified convocatoria, or None."""
     if convocatoria_id:
         convocatoria = get_object_or_404(Convocatoria, pk=convocatoria_id)

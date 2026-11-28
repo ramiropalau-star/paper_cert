@@ -111,9 +111,7 @@ def _resolve_auth(auth_spec: dict[str, Any] | None) -> tuple[dict[str, str], str
     return {}, OUTCOME_AUTH_NOT_CONFIGURED
 
 
-def _render_template_fields(
-    template: str, certificate: Certificate
-) -> dict[str, str]:
+def _render_template_fields(template: str, certificate: Certificate) -> dict[str, str]:
     """Render a 'k=v&k2=v2' style template into a params dict."""
     rendered = _render_url_template(template, certificate)
     if not rendered:
@@ -153,9 +151,7 @@ def _request(
             if method == "GET":
                 response = client.get(url, **kwargs)
             else:
-                response = client.request(
-                    method, url, json=json_body, data=form_body, **kwargs
-                )
+                response = client.request(method, url, json=json_body, data=form_body, **kwargs)
     except httpx.HTTPError as exc:
         evidence["error"] = str(exc)[:200]
         return None, evidence, "unreachable"
@@ -298,7 +294,9 @@ def _goethe_verify(certificate: Certificate) -> VerificationOutcome:
     cdate = _iso_date_param(cert_date)
     if not bday or not cdate:
         return VerificationOutcome(
-            False, OUTCOME_MISSING_INPUT, {"method": "POST", "missing": ["date_of_birth", "issue_date"]}
+            False,
+            OUTCOME_MISSING_INPUT,
+            {"method": "POST", "missing": ["date_of_birth", "issue_date"]},
         )
     url = (
         f"{GOETHE_VERIFY_BASE}/GetCertificateFuncImport"
@@ -360,7 +358,12 @@ def _cervantes_csv_verify(certificate: Certificate) -> VerificationOutcome:
         return VerificationOutcome(False, "no_viewstate", evidence)
     form = {
         "__VIEWSTATE": viewstate.group(1),
-        "__VIEWSTATEGENERATOR": (re.search(r'name="__VIEWSTATEGENERATOR"[^>]*value="([^"]+)"', response.text) or [None, ""])[1] if re.search(r'name="__VIEWSTATEGENERATOR"[^>]*value="([^"]+)"', response.text) else "",
+        "__VIEWSTATEGENERATOR": (
+            re.search(r'name="__VIEWSTATEGENERATOR"[^>]*value="([^"]+)"', response.text)
+            or [None, ""]
+        )[1]
+        if re.search(r'name="__VIEWSTATEGENERATOR"[^>]*value="([^"]+)"', response.text)
+        else "",
         "__EVENTVALIDATION": event_validation.group(1) if event_validation else "",
         "ctl00$ContentPlaceHolder1$txtCsv": code,
         "ctl00$ContentPlaceHolder1$btEnviar": "Consultar",
@@ -402,14 +405,18 @@ def _siele_verify(certificate: Certificate) -> VerificationOutcome:
         )
     url = "https://siele.org/comprobar-certificado"
     headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) paperless-certs-verifier/1.0"}
-    with httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS, headers=headers, follow_redirects=True) as client:
+    with httpx.Client(
+        timeout=REQUEST_TIMEOUT_SECONDS, headers=headers, follow_redirects=True
+    ) as client:
         try:
             page = client.get(url)
         except httpx.HTTPError as exc:
             return VerificationOutcome(False, "unreachable", {"error": str(exc)[:200]})
         evidence: dict[str, Any] = {"method": "POST", "channel": "siele_portal"}
         form_id = "_diplomaportlet_WAR_sielemanagerportlet_searchForm"
-        action_match = re.search(rf'<form[^>]*id="{re.escape(form_id)}"[^>]*action="([^"]+)"', page.text)
+        action_match = re.search(
+            rf'<form[^>]*id="{re.escape(form_id)}"[^>]*action="([^"]+)"', page.text
+        )
         action = action_match.group(1).replace("&amp;", "&") if action_match else url
         fields = {
             "codeDiploma": code,
@@ -493,9 +500,7 @@ def _cils_verify(certificate: Certificate) -> VerificationOutcome:
     matricola = _ev_value(certificate, "matricola") or certificate.verification_code or ""
     dob = _ev_value(certificate, "date_of_birth")
     missing = [
-        name
-        for name, value in (("matricola", matricola), ("date_of_birth", dob))
-        if not value
+        name for name, value in (("matricola", matricola), ("date_of_birth", dob)) if not value
     ]
     if missing:
         return VerificationOutcome(
@@ -610,7 +615,9 @@ def _telc_verify(certificate: Certificate) -> VerificationOutcome:
         return VerificationOutcome(False, "not_found", evidence)
     evidence["cert_type"] = cert_type
 
-    iid = lookup_payload.get("examinationInstituteId") or lookup_payload.get("examination_institute_id")
+    iid = lookup_payload.get("examinationInstituteId") or lookup_payload.get(
+        "examination_institute_id"
+    )
     exam_id = lookup_payload.get("examId") or lookup_payload.get("exam_id")
     aid = lookup_payload.get("attendeeId") or lookup_payload.get("attendee_id") or attendee_id
     if not (iid and exam_id):
@@ -867,10 +874,7 @@ def _compare_json_fields(
 
     patterns maps comparison-field name -> JSON path (dot-separated).
     """
-    values = {
-        field_name: _dig_json(payload, path)
-        for field_name, path in patterns.items()
-    }
+    values = {field_name: _dig_json(payload, path) for field_name, path in patterns.items()}
     return _comparison_record(certificate, patterns, values)
 
 
@@ -928,9 +932,7 @@ def _config_verify(config) -> Verifier:
                     {
                         "method": method,
                         "config_id": config.pk,
-                        "auth_env": sorted(
-                            v for k, v in auth_spec.items() if k.endswith("_env")
-                        ),
+                        "auth_env": sorted(v for k, v in auth_spec.items() if k.endswith("_env")),
                     },
                 )
         params = _render_template_fields(config.params_template or "", certificate)
@@ -939,9 +941,7 @@ def _config_verify(config) -> Verifier:
             if method == "POST" and (config.body_template or "").strip().startswith("{")
             else None
         )
-        form_body = (
-            params if method == "POST" and json_body is None and params else None
-        )
+        form_body = params if method == "POST" and json_body is None and params else None
         timeout = float(config.timeout_seconds or REQUEST_TIMEOUT_SECONDS)
         response, evidence, error = _request(
             method,
@@ -955,9 +955,7 @@ def _config_verify(config) -> Verifier:
         evidence["config_id"] = config.pk
         if auth_spec:
             evidence["auth_type"] = auth_spec.get("type")
-            evidence["auth_env"] = sorted(
-                v for k, v in auth_spec.items() if k.endswith("_env")
-            )
+            evidence["auth_env"] = sorted(v for k, v in auth_spec.items() if k.endswith("_env"))
         if response is None:
             return VerificationOutcome(False, error or "unreachable", evidence)
 
@@ -984,7 +982,11 @@ def _config_verify(config) -> Verifier:
                     for part in str(json_path).split("."):
                         current = current[part] if isinstance(current, dict) else current[int(part)]
                     expected = criteria.get("json_success_value")
-                    ok = str(current).lower() == str(expected).lower() if expected is not None else bool(current)
+                    ok = (
+                        str(current).lower() == str(expected).lower()
+                        if expected is not None
+                        else bool(current)
+                    )
                     detail = f"json:{json_path}={current}"
                 except Exception:  # noqa: BLE001 - bad shape is just no match
                     ok, detail = False, "json_path_unmatched"
@@ -1029,9 +1031,7 @@ def _config_verify(config) -> Verifier:
                     "checked_at": timezone.now().isoformat(),
                 }
         elif parser == config.Parser.HTML_FIELDS:
-            comparison = _compare_html_fields(
-                certificate, body, config.source_field_patterns or {}
-            )
+            comparison = _compare_html_fields(certificate, body, config.source_field_patterns or {})
             evidence["source_comparison"] = comparison
         return VerificationOutcome(True, detail, evidence)
 

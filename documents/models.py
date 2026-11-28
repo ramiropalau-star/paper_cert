@@ -340,7 +340,9 @@ class VerifierConfig(models.Model):
     # Request shape beyond a plain GET: "GET" or "POST"; params_template
     # renders query/form fields, body_template renders a JSON body. Both
     # accept {code}, {document_id}, {url} placeholders.
-    http_method = models.CharField(max_length=10, choices=(("GET", "GET"), ("POST", "POST")), default="GET")
+    http_method = models.CharField(
+        max_length=10, choices=(("GET", "GET"), ("POST", "POST")), default="GET"
+    )
     params_template = models.TextField(blank=True, default="")
     body_template = models.TextField(blank=True, default="")
     # Credential reference, never secret values: {"type": "env"|"api_key",
@@ -394,7 +396,9 @@ class VerifierConfig(models.Model):
                 raise ValidationError({"auth": "Tipo de autenticación no soportado."})
             for key in ("username_env", "password_env", "key_env"):
                 if auth.get(key) and not re.fullmatch(r"[A-Z_][A-Z0-9_]*", str(auth[key])):
-                    raise ValidationError({"auth": f"{key} debe ser un nombre de variable de entorno válido."})
+                    raise ValidationError(
+                        {"auth": f"{key} debe ser un nombre de variable de entorno válido."}
+                    )
         if self.url_template:
             template = self.url_template.strip()
             parsed = urlparse(template)

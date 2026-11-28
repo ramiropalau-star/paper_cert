@@ -133,11 +133,7 @@ def filter_documents(params) -> QuerySet:
         from documents.services.convocatorias import current_convocatoria
 
         current = current_convocatoria()
-        queryset = (
-            queryset.filter(convocatoria=current)
-            if current is not None
-            else queryset.none()
-        )
+        queryset = queryset.filter(convocatoria=current) if current is not None else queryset.none()
     elif convocatoria == "none":
         queryset = queryset.filter(convocatoria__isnull=True)
     elif convocatoria.isdigit():

@@ -30,7 +30,9 @@ urlpatterns = [
     ),
     path("verifier-configs/", views.verifier_config_list, name="verifier_configs"),
     path("convocatorias/", views.convocatoria_list, name="convocatorias"),
-    path("<int:pk>/convocatoria/", views.review_reassign_convocatoria, name="reassign_convocatoria"),
+    path(
+        "<int:pk>/convocatoria/", views.review_reassign_convocatoria, name="reassign_convocatoria"
+    ),
     path("<int:pk>/original/", views.document_original, name="original"),
     path("<int:pk>/thumbnail/", views.document_thumbnail, name="thumbnail"),
     path("<int:pk>/history/", views.review_history, name="history"),

@@ -96,17 +96,14 @@ def _validate_value(key: str, value: Any) -> None:
                 bad.append(item)
         if bad:
             raise ValidationError(
-                f"{key}: entradas no válidas (se esperan CIDR o IP): "
-                + ", ".join(bad)
+                f"{key}: entradas no válidas (se esperan CIDR o IP): " + ", ".join(bad)
             )
     if key == "inbox_dir" and not str(value).startswith("/"):
         raise ValidationError("inbox_dir: se esperaba una ruta absoluta.")
     if key == "inbox_extra_dirs":
         bad = [item for item in value if not str(item).startswith("/")]
         if bad:
-            raise ValidationError(
-                "inbox_extra_dirs: todas las rutas deben ser absolutas."
-            )
+            raise ValidationError("inbox_extra_dirs: todas las rutas deben ser absolutas.")
 
 
 def _push_cache(key: str, value: Any) -> None:

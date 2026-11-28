@@ -836,9 +836,7 @@ class Command(BaseCommand):
                         r"(?:\s+(?:de\s+)?[Vv]erificaci[oó])?\s*[:#]?\s*"
                         r"([A-Za-z0-9][A-Za-z0-9\-]{4,})"
                     ),
-                    "exam": (
-                        r"(?:Examen|Exam|Prova)\s*[:\-]?\s*([^\n]{3,80})"
-                    ),
+                    "exam": (r"(?:Examen|Exam|Prova)\s*[:\-]?\s*([^\n]{3,80})"),
                     "issue_date": (
                         r"(?:Data d['’]expedici[oó]|Fecha de emisi[oó]n|Issue date)"
                         r"\s*[:\-]?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{2}-\d{2})"

@@ -39,9 +39,7 @@ def inbox_roots(inbox_dir: Path | str | None = None) -> list[Path]:
     return roots
 
 
-def _is_settled(
-    key: str, signature: tuple[int, int], settle_seconds: float, now: float
-) -> bool:
+def _is_settled(key: str, signature: tuple[int, int], settle_seconds: float, now: float) -> bool:
     """True when the file's size and mtime stayed unchanged for the window."""
     if settle_seconds <= 0:
         return True
@@ -60,11 +58,7 @@ def _iter_files(root: Path, recursive: bool, exclude_names: frozenset[str]):
     """Yield regular files under ``root``, skipping hidden and excluded names."""
     if not recursive:
         for path in sorted(root.iterdir()):
-            if (
-                path.is_file()
-                and not path.name.startswith(".")
-                and path.name not in exclude_names
-            ):
+            if path.is_file() and not path.name.startswith(".") and path.name not in exclude_names:
                 yield path
         return
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
@@ -81,8 +75,9 @@ def _record_for(path: Path) -> InboxIngest | None:
     return InboxIngest.objects.filter(path=str(path)).first()
 
 
-def _needs_processing(record: InboxIngest | None, size: int, mtime_ns: int,
-                      max_attempts: int) -> bool:
+def _needs_processing(
+    record: InboxIngest | None, size: int, mtime_ns: int, max_attempts: int
+) -> bool:
     """A file is (re)processed when new, changed, or a retryable failure."""
     if record is None:
         return True
@@ -188,9 +183,7 @@ def scan_inbox_once(inbox_dir: Path | str | None = None) -> list[str]:
                 "size": stat.st_size,
                 "mtime_ns": stat.st_mtime_ns,
                 "status": (
-                    InboxIngest.Status.FAILED
-                    if result.error
-                    else InboxIngest.Status.INGESTED
+                    InboxIngest.Status.FAILED if result.error else InboxIngest.Status.INGESTED
                 ),
                 "attempts": (record.attempts + 1) if record else 1,
                 "last_error": result.error,
