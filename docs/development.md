@@ -35,6 +35,15 @@ DB_ENGINE=sqlite DJANGO_DEBUG=true .venv/bin/python manage.py runserver
 
 `pytest.ini` selects `config.settings_test`, which uses in-memory SQLite, a temporary media root, and fake service URLs. External services are mocked with `respx`; no Paperless, n8n, Ollama, or OCR container is needed for unit tests. CI (`.github/workflows/ci.yml`) runs `ruff check`, `ruff format --check`, and `pytest -n auto` on every push and pull request.
 
+To override a nested `settings.APP` value in a test, use the `app_settings` fixture:
+
+```python
+def test_example(tmp_path, app_settings):
+    app_settings.set("inbox_dir", str(tmp_path))
+```
+
+It restores the original value on teardown. Direct in-place writes such as `settings.APP["key"] = value` are not restored by pytest-django and leak into later tests; they are rejected by `test_no_in_place_app_settings_mutation_in_tests` in `tests/test_settings.py`. Top-level overrides (`settings.FOO = ...`) are fine as-is.
+
 ## Layout
 
 - `config/`: Django settings, URL root, WSGI/ASGI entry points.
