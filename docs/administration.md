@@ -62,7 +62,7 @@ Roles are seeded idempotently with
 | Perfiles de formato | `/documents/format-profiles/` | Learned layout anchors per entity/exam/year; deactivate or re-score a cohort. |
 | Aliases de campos | `/documents/field-aliases/` | Printed label variants learned from approved certs; activate/deactivate/reject. |
 | Verificadores por emisor | `/verifier-configs/` | Data-driven source-verification rules; see below. |
-| Convocatorias | `/documents/convocatorias/` | Admission periods; creating a new one closes the previous and redirects uploads. |
+| Convocatorias | `/documents/convocatorias/` | Admission periods; creating a new one closes the previous by default (concurrent periods optional), with manual close/reopen and document reassignment. See `docs/intake.md` "Convocatorias". |
 
 ## Runtime-editable settings
 

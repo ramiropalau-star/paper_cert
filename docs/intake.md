@@ -57,6 +57,23 @@ upload -> validate -> SHA-256 fingerprint -> duplicate check
   document to `stored`. A certificate row is created later by classification.
 - The app does not keep a permanent local copy.
 
+## Convocatorias (intake periods)
+
+A **convocatoria** is a named intake period that groups uploads for review.
+Reviewers manage them at `/documents/convocatorias/`:
+
+- **Lifecycle** — a convocatoria is open while `closed_at` is NULL. Creating
+  a new one closes all currently open convocatorias by default; operators can
+  opt out (`close_previous=False`) to run **concurrent** periods. Open
+  convocatorias can also be closed explicitly and closed ones reopened.
+- **Automatic assignment** — every newly ingested document is assigned to
+  the open convocatoria at intake time; uploads while none is open stay
+  unassigned (`NULL`).
+- **Filtering** — the document list defaults to the open convocatoria when
+  one exists (`?convocatoria=` overrides; empty means all).
+- **Reassignment** — reviewers can move a document to another convocatoria
+  or clear the assignment from the review detail page.
+
 ## Paperless-ngx configuration
 
 | Variable | Default | Purpose |

@@ -66,7 +66,9 @@ learning outcome when one exists, and the review actions.
 
 The detail page offers **Anterior/Siguiente** buttons that walk the
 pending-review queue (ordered by upload date), plus a link back to the
-filtered pending list.
+filtered pending list. It also shows the document's convocatoria with a
+selector (reviewers) to reassign it or clear the assignment — see
+`docs/intake.md` "Convocatorias".
 
 Field warnings:
 
