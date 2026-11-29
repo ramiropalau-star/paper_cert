@@ -592,3 +592,77 @@ def test_outcome_map_not_shared(monkeypatch):
     auto = certificate.verification_evidence["auto_check"]
     assert auto["detail"] == "not_shared"
     assert "source_not_shared" in (certificate.review_reasons or [])
+
+
+def test_uv_multilingual_source_comparison(monkeypatch):
+    import datetime
+
+    uv_text = (
+        "CERTIFICAT DE · CERTIFICADO DE · CERTIFICATE OF\n"
+        "ENGLISH ASSESSMENT TEST PACLE C1 · PRUEBA DE ACREDITACIÓN DE\n"
+        "INGLÉS PACLE C1 · ENGLISH ASSESSMENT TEST PACLE C1\n"
+        "Obtingut per · Obtenido por · Obtained by\n"
+        "Ariadna Vidal Ramón\n"
+        "QUALIFICACIÓ FINAL · CALIFICACIÓN FINAL · OVERALL SCORE\n"
+        "Nivell mínim satisfactori · Nivel mínimo satisfactorio · Minimum satisfactory level: 60\n"
+        "80 /100\n"
+        "18 Setembre 2026\n"
+        "Id: UV-REDFirma-4751635 Cod. Verificació: H480BGXM95JWD2R2\n"
+    )
+    monkeypatch.setattr(
+        "documents.services.verifiers._pdf_text",
+        lambda content, max_pages=5: uv_text,
+    )
+    monkeypatch.setattr(
+        "documents.services.verifiers.httpx.Client",
+        _fake_httpx_client(_pdf_response()),
+    )
+    patterns = {
+        "student_name": (
+            r"(?:Obtingut per\s*[·•]?\s*Obtenido por\s*[·•]?\s*Obtained by|Nom i cognoms?|Nombre|Name|Aluno)"
+            r"\s*[:\-]?\s*([^\n]{3,80})"
+        ),
+        "certificate_code": (
+            r"(?:Codi(?:go)?|Código|Code|Cod\.?)(?:\s+(?:de\s+)?[Vv]erificaci[oó])?\s*[:#]?\s*"
+            r"([A-Za-z0-9][A-Za-z0-9\-]{4,})"
+        ),
+        "score": (
+            r"(?:QUALIFICACI[ÓO]\s+FINAL|CALIFICACI[ÓO]N\s+FINAL|OVERALL\s+SCORE|Puntuaci[óo]n|Score|Nota)"
+            r"[\s\S]*?(\d{1,3}\s*\n?/\s*\d{1,3})"
+        ),
+        "exam": (
+            r"(?:Examen|Exam|Prova|ENGLISH ASSESSMENT TEST|PRUEBA DE ACREDITACI[ÓO]N DE INGL[ÉE]S)"
+            r"\s*[:\-]?\s*([^\n·•]{3,80})"
+        ),
+        "issue_date": (
+            r"(?:Data d['’]expedici[oó]|Fecha de emisi[oó]n|Issue date)\s*[:\-]?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{2}-\d{2})"
+            r"|(\d{1,2}\s+(?:Setembre|Septiembre|September|[A-Za-z]+)\s+\d{4})"
+        ),
+    }
+    make_verifier_config(
+        host="seu.uv.es",
+        url_template="https://seu.uv.es/check?c={code}",
+        success_criteria={"require_pdf": True},
+        source_document_parser="pdf_text",
+        source_field_patterns=patterns,
+    )
+    certificate = make_certificate(
+        student_name="Ariadna Vidal Ramón",
+        certificate_code="H480BGXM95JWD2R2",
+        score_literal="80 /100",
+        exam_literal="PACLE C1",
+        issue_date=datetime.date(2026, 9, 18),
+        verification_url="https://seu.uv.es/check",
+        verification_code="H480BGXM95JWD2R2",
+        verification_status="self_reported",
+    )
+    verify_at_source(certificate)
+    certificate.refresh_from_db()
+    assert certificate.verification_status == "verified_at_source"
+    assert certificate.source_comparison["status"] == "match"
+    fields = certificate.source_comparison["fields"]
+    assert fields["student_name"]["match"] is True
+    assert fields["certificate_code"]["match"] is True
+    assert fields["score"]["match"] is True
+    assert fields["exam"]["match"] is True
+    assert fields["issue_date"]["match"] is True

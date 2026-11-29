@@ -829,17 +829,25 @@ class Command(BaseCommand):
                 "source_document_parser": VerifierConfig.Parser.PDF_TEXT,
                 "source_field_patterns": {
                     "student_name": (
-                        r"(?:Nom i cognoms?|Nombre|Name|Aluno)\s*[:\-]?\s*([^\n]{3,80})"
+                        r"(?:Obtingut per\s*[·•]?\s*Obtenido por\s*[·•]?\s*Obtained by|Nom i cognoms?|Nombre|Name|Aluno)"
+                        r"\s*[:\-]?\s*([^\n]{3,80})"
                     ),
                     "certificate_code": (
                         r"(?:Codi(?:go)?|Código|Code|Cod\.?)"
                         r"(?:\s+(?:de\s+)?[Vv]erificaci[oó])?\s*[:#]?\s*"
                         r"([A-Za-z0-9][A-Za-z0-9\-]{4,})"
                     ),
-                    "exam": (r"(?:Examen|Exam|Prova)\s*[:\-]?\s*([^\n]{3,80})"),
+                    "score": (
+                        r"(?:QUALIFICACI[ÓO]\s+FINAL|CALIFICACI[ÓO]N\s+FINAL|OVERALL\s+SCORE|Puntuaci[óo]n|Score|Nota)"
+                        r"[\s\S]*?(\d{1,3}\s*\n?/\s*\d{1,3})"
+                    ),
+                    "exam": (
+                        r"(?:Examen|Exam|Prova|ENGLISH ASSESSMENT TEST|PRUEBA DE ACREDITACI[ÓO]N DE INGL[ÉE]S)"
+                        r"\s*[:\-]?\s*([^\n·•]{3,80})"
+                    ),
                     "issue_date": (
-                        r"(?:Data d['’]expedici[oó]|Fecha de emisi[oó]n|Issue date)"
-                        r"\s*[:\-]?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{2}-\d{2})"
+                        r"(?:Data d['’]expedici[oó]|Fecha de emisi[oó]n|Issue date)\s*[:\-]?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{2}-\d{2})"
+                        r"|(\d{1,2}\s+(?:Setembre|Septiembre|September|[A-Za-z]+)\s+\d{4})"
                     ),
                 },
             },

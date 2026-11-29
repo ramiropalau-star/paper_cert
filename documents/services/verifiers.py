@@ -771,8 +771,15 @@ def _compare_source_document(
         if not match:
             continue
         matched = True
-        actual = (match.group(1) if match.groups() else match.group(0)).strip()
+        extracted = (
+            next((g for g in match.groups() if g is not None), None)
+            if match.groups()
+            else match.group(0)
+        )
+        actual = (extracted or match.group(0)).strip()
         expected = getattr(certificate, attr, None)
+        if field_name == "issue_date" and expected is None:
+            expected = getattr(certificate, "detected_date", None)
         if field_name in _DATE_COMPARISON_FIELDS:
             from documents.services.classification import parse_date_text
 
@@ -806,6 +813,8 @@ def _compare_values(field_name: str, certificate: Certificate, actual: Any) -> b
     if attr is None:
         return None
     expected = getattr(certificate, attr, None)
+    if field_name == "issue_date" and expected is None:
+        expected = getattr(certificate, "detected_date", None)
     if field_name in _DATE_COMPARISON_FIELDS:
         from documents.services.classification import parse_date_text
 
@@ -892,7 +901,12 @@ def _compare_html_fields(
         except re.error:
             continue
         if match:
-            values[field_name] = (match.group(1) if match.groups() else match.group(0)).strip()
+            extracted = (
+                next((g for g in match.groups() if g is not None), None)
+                if match.groups()
+                else match.group(0)
+            )
+            values[field_name] = (extracted or match.group(0)).strip()
     return _comparison_record(certificate, patterns, values)
 
 
