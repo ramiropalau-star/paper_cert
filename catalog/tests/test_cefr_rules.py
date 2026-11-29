@@ -6,7 +6,6 @@ from django.core.management import call_command
 
 from catalog.models import CefrConversionRule, Entity, Exam, Language
 from documents.models import Certificate, Document
-from documents.services.classification import apply_cefr
 
 pytestmark = pytest.mark.django_db
 
