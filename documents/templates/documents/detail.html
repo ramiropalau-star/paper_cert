@@ -240,6 +240,17 @@
                   <td class="cell-edit">{{ form.equivalence }}</td>
                 </tr>
                 <tr>
+                  <th>Valoración UV</th>
+                  <td class="cell-view">
+                    {% if certificate.uv_assessment %}
+                      <span class="uv-assessment-badge {{ certificate.uv_assessment_slug }}"{% if certificate.uv_assessment == "No apto" %} title="Nivel inferior al mínimo exigido por la UV (mínimo B1)"{% endif %}>{{ certificate.uv_assessment }}</span>
+                    {% else %}
+                      —
+                    {% endif %}
+                  </td>
+                  <td class="cell-edit"><span class="muted">Calculado según nivel (mínimo B1)</span></td>
+                </tr>
+                <tr>
                   <th>Puntuación</th>
                   <td class="cell-view">{{ certificate.score_literal|default:"—" }}{% if "score_literal" in certificate.unverified_fields %} <span class="unverified-badge">sin verificar</span>{% endif %}{% if not certificate.score_literal or "score_literal" in certificate.unverified_fields %}{% include "documents/_teach_alias.html" with alias_field="score" %}{% endif %}</td>
                   <td class="cell-edit">{{ form.score_literal }}</td>

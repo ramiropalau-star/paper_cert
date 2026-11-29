@@ -418,6 +418,15 @@ tr.row-veracity-medium td:first-child { box-shadow: inset 3px 0 0 #eab308; }
 tr.row-veracity-low td { background: #fef2f2; }
 tr.row-veracity-low td:first-child { box-shadow: inset 3px 0 0 #ef4444; }
 
+/* UV threshold assessment badges (Apto >= B1 / No apto < B1) */
+.uv-assessment-badge {
+  display: inline-block; padding: 0.1rem 0.5rem;
+  border-radius: 999px; font-size: 0.72rem; font-weight: 600;
+  text-align: center; white-space: nowrap;
+}
+.uv-assessment-badge.apto { background: #dcfce7; color: #166534; }
+.uv-assessment-badge.no-apto { background: #fee2e2; color: #991b1b; }
+
 /* Source-verification status badges and discrepancy rows. */
 .verification-badge {
   display: inline-block; margin-left: 0.4rem; padding: 0.1rem 0.5rem;

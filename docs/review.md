@@ -23,8 +23,10 @@ filters: a per-column filter row under the header, click-to-sort on every
 column header (ascending/descending), and pagination defaulting to 10 rows
 with a page-size selector (10/25/50/100/all, remembered per session). Each
 row with a Paperless original has an eye button that opens the document in a
-lightbox for quick visual review without leaving the list. The "Equiv. UV"
-column links to the matching equivalence rule on `/catalog/equivalences/`.
+lightbox for quick visual review without leaving the list. The "Equiv. UV L2"
+column links to the matching equivalence rule on `/catalog/equivalences/`,
+and the "Valoración UV" column indicates whether the accredited level meets the
+university's minimum requirement (**Apto** for >= B1 vs **No apto** for A1/A2).
 
 The list also shows the student **NPA**, parsed from the original filename
 (`<año>ERASMUS<NPA>_...`, e.g. `2027ERASMUSWF29402_I....pdf` → `WF29402`);

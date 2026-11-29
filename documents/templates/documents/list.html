@@ -119,6 +119,7 @@
           <th data-sort="text">Puntuación</th>
           <th data-sort="text">Nivel MCER (Emisor)</th>
           <th data-sort="text">Equiv. UV L2</th>
+          <th data-sort="text">Valoración UV</th>
           <th data-sort="text">Fecha expedición</th>
           <th data-sort="text">Organismo emisor</th>
           <th data-sort="text">Convocatoria</th>
@@ -136,11 +137,12 @@
           <td><input type="search" data-col-filter="7" placeholder="Filtrar…" aria-label="Filtrar por Puntuación"></td>
           <td><input type="search" data-col-filter="8" placeholder="Filtrar…" aria-label="Filtrar por Nivel MCER (Emisor)"></td>
           <td><input type="search" data-col-filter="9" placeholder="Filtrar…" aria-label="Filtrar por Equiv. UV L2"></td>
-          <td><input type="search" data-col-filter="10" placeholder="Filtrar…" aria-label="Filtrar por Fecha expedición"></td>
-          <td><input type="search" data-col-filter="11" placeholder="Filtrar…" aria-label="Filtrar por Organismo emisor"></td>
-          <td><input type="search" data-col-filter="12" placeholder="Filtrar…" aria-label="Filtrar por Convocatoria"></td>
-          <td><input type="search" data-col-filter="13" placeholder="Filtrar…" aria-label="Filtrar por Estado"></td>
-          <td><input type="search" data-col-filter="14" placeholder="Filtrar…" aria-label="Filtrar por Subido"></td>
+          <td><input type="search" data-col-filter="10" placeholder="Filtrar…" aria-label="Filtrar por Valoración UV"></td>
+          <td><input type="search" data-col-filter="11" placeholder="Filtrar…" aria-label="Filtrar por Fecha expedición"></td>
+          <td><input type="search" data-col-filter="12" placeholder="Filtrar…" aria-label="Filtrar por Organismo emisor"></td>
+          <td><input type="search" data-col-filter="13" placeholder="Filtrar…" aria-label="Filtrar por Convocatoria"></td>
+          <td><input type="search" data-col-filter="14" placeholder="Filtrar…" aria-label="Filtrar por Estado"></td>
+          <td><input type="search" data-col-filter="15" placeholder="Filtrar…" aria-label="Filtrar por Subido"></td>
         </tr>
       </thead>
       <tbody id="docs-tbody">
@@ -209,10 +211,17 @@
                   {{ certificate.equivalence|default:"—" }}
                 {% endif %}
               </td>
+              <td>
+                {% if certificate.uv_assessment %}
+                  <span class="uv-assessment-badge {{ certificate.uv_assessment_slug }}"{% if certificate.uv_assessment == "No apto" %} title="Nivel inferior al mínimo exigido por la UV (mínimo B1)"{% endif %}>{{ certificate.uv_assessment }}</span>
+                {% else %}
+                  —
+                {% endif %}
+              </td>
               <td>{{ certificate.issue_date|date:"Y-m-d"|default:"—" }}{% if "issue_date" in certificate.unverified_fields %} <span class="unverified-badge" title="Sin evidencia verificable">?</span>{% endif %}</td>
               <td>{{ certificate.issuing_body_literal|default:"—" }}{% if "issuing_body_literal" in certificate.unverified_fields %} <span class="unverified-badge" title="Sin evidencia verificable">?</span>{% endif %}</td>
             {% else %}
-              <td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>
+              <td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>
             {% endif %}
             <td>{{ document.convocatoria.name|default:"—" }}</td>
             <td>
@@ -226,7 +235,7 @@
           </tr>
           {% endwith %}
         {% empty %}
-          <tr data-empty><td colspan="15">No hay documentos para los filtros seleccionados.</td></tr>
+          <tr data-empty><td colspan="16">No hay documentos para los filtros seleccionados.</td></tr>
         {% endfor %}
       </tbody>
     </table>

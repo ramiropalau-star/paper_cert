@@ -103,6 +103,9 @@
               <div>{{ certificate.entity.name|default:certificate.entity_literal|default:"—" }}</div>
               <div>{{ certificate.cefr_level|default:certificate.level_literal|default:"—" }}</div>
               <div class="muted">Equiv. UV: {% if certificate.equivalence_rule_pk %}<a href="{% url 'catalog:equivalences' %}#eq-{{ certificate.equivalence_rule_pk }}">{{ certificate.equivalence }}</a>{% else %}{{ certificate.equivalence|default:"—" }}{% endif %}</div>
+              {% if certificate.uv_assessment %}
+                <div><span class="uv-assessment-badge {{ certificate.uv_assessment_slug }}"{% if certificate.uv_assessment == "No apto" %} title="Nivel inferior al mínimo exigido por la UV (mínimo B1)"{% endif %}>{{ certificate.uv_assessment }}</span></div>
+              {% endif %}
               <div class="muted">{{ document.original_filename }}</div>
             </div>
           </div>

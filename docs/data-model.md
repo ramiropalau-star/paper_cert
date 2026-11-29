@@ -168,8 +168,7 @@ One certificate row per document, enforced by a `OneToOneField`.
 - `exam_literal`, `exam` (catalog FK).
 - `level_literal`, `cefr_level`, `cefr_source` (`explicit`,
   `approved_rule`, `manual`).
-- `equivalence`: catalog `Equivalence` the level was resolved from, when
-  applicable.
+- `equivalence`: accredited level from UV L2 equivalence table; `certificate.uv_assessment` evaluates whether the level meets UV's minimum requirement ("Apto" for >= B1 vs "No apto" for A1/A2).
 - `score_literal`.
 - `issue_date`, `exam_date`, `result_date`, `detected_date`; `date_texts`
   retains raw date wording keyed by category.

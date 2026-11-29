@@ -207,6 +207,14 @@ route to review for manual assignment. After CEFR resolution,
 - Reviewers can override the value manually; edits are audited like any
   other field and appear in the report column "Equivalencia UV L2".
 
+### UV minimum level threshold (Valoración UV: Apto / No apto)
+
+The Universitat de València enforces a minimum level threshold to consider a language certificate acceptable for accreditation:
+- **Minimum level requirement**: The university requires at least **B1** (MCER).
+- **Apto** (`>= B1`): Certificates with accredited levels **B1**, **B2**, **C1**, or **C2** satisfy the requirement.
+- **No apto** (`< B1`): Certificates with accredited levels **A1** or **A2** do **not** satisfy the university's requirement. Even though the certificate is authentic and validly certified by the issuer, it cannot be accepted by the UV because the level is lower than the required threshold.
+- The evaluation is exposed via `certificate.uv_assessment` and rendered in the documents table under the column **"Valoración UV"** (`.uv-assessment-badge.apto` / `.uv-assessment-badge.no-apto`) and on the certificate detail view.
+
 ## Format profile quality, drift, and versioning
 
 Format profiles are rebuilt from approved/validated certificates by

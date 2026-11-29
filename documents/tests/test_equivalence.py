@@ -538,3 +538,69 @@ def test_release_field_view():
 
     assert response.status_code == 302
     assert Certificate.objects.get(document=document).manual_fields == []
+
+
+def test_uv_assessment_threshold():
+    document = make_document()
+    cert = make_certificate(document, equivalence="B2")
+    assert cert.uv_assessment == "Apto"
+    assert cert.uv_assessment_slug == "apto"
+
+    cert.equivalence = "B1"
+    assert cert.uv_assessment == "Apto"
+
+    cert.equivalence = "C1"
+    assert cert.uv_assessment == "Apto"
+
+    cert.equivalence = "C2"
+    assert cert.uv_assessment == "Apto"
+
+    cert.equivalence = "A2"
+    assert cert.uv_assessment == "No apto"
+    assert cert.uv_assessment_slug == "no-apto"
+
+    cert.equivalence = "A1"
+    assert cert.uv_assessment == "No apto"
+
+    # Fallback to cefr_level when equivalence is empty
+    cert.equivalence = ""
+    cert.cefr_level = "A2"
+    assert cert.uv_assessment == "No apto"
+
+    cert.cefr_level = "B1"
+    assert cert.uv_assessment == "Apto"
+
+    cert.cefr_level = ""
+    assert cert.uv_assessment == ""
+    assert cert.uv_assessment_slug == ""
+
+
+def test_uv_assessment_rendered_in_list_and_detail():
+    reviewer = make_user("rev-assessment", ("reviewer",))
+    client = Client()
+    client.force_login(reviewer)
+
+    doc_apto = make_document(pk=101, fingerprint="a" * 64)
+    make_certificate(doc_apto, equivalence="C1", student_name="Student C1")
+
+    doc_no_apto = make_document(pk=102, fingerprint="b" * 64)
+    make_certificate(doc_no_apto, equivalence="A2", student_name="Student A2")
+
+    # List view
+    response = client.get(reverse("documents:list"))
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert "Valoración UV" in content
+    assert "uv-assessment-badge apto" in content
+    assert "uv-assessment-badge no-apto" in content
+    assert "Apto" in content
+    assert "No apto" in content
+
+    # Detail view
+    res_detail = client.get(reverse("documents:detail", args=[doc_no_apto.pk]))
+    assert res_detail.status_code == 200
+    detail_content = res_detail.content.decode()
+    assert "Valoración UV" in detail_content
+    assert "uv-assessment-badge no-apto" in detail_content
+    assert "Nivel inferior al mínimo exigido por la UV (mínimo B1)" in detail_content
+

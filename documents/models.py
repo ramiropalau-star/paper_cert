@@ -267,6 +267,33 @@ class Certificate(models.Model):
     def __str__(self) -> str:
         return self.student_name or f"Certificate for {self.document_id}"
 
+    @property
+    def uv_assessment(self) -> str:
+        """Return the UV threshold assessment: 'Apto' (>= B1) or 'No apto' (< B1).
+
+        Universitat de València requires a minimum level of B1 to consider a
+        language certificate acceptable. Levels A1 and A2, while valid certifications
+        from the issuing body, do not meet this minimum threshold and are evaluated
+        as 'No apto'.
+        """
+        level = (self.equivalence or self.cefr_level or "").strip().upper()
+        if level in {"B1", "B2", "C1", "C2"}:
+            return "Apto"
+        if level in {"A1", "A2"}:
+            return "No apto"
+        return ""
+
+    @property
+    def uv_assessment_slug(self) -> str:
+        """CSS slug: 'apto', 'no-apto', or ''."""
+        val = self.uv_assessment
+        if val == "Apto":
+            return "apto"
+        if val == "No apto":
+            return "no-apto"
+        return ""
+
+
 
 class ExtractionRun(models.Model):
     """One extraction pass over a document, with its configuration metadata."""
