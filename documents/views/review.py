@@ -53,6 +53,7 @@ FIELD_WARNINGS = {
     "unknown_language": ("language_literal", "Idioma no identificado"),
     "unknown_entity": ("entity_literal", "Entidad pendiente de identificar"),
     "ambiguous_date": ("dates", "Fecha ambigua o sin categoría"),
+    "unclear_date": ("dates", "Fecha ilegible o incompleta"),
     "low_confidence": ("confidence", "Confianza baja"),
     "missing_essential_fields": ("fields", "Faltan campos obligatorios"),
     "multiple_certificates": ("document", "Posibles múltiples certificados"),

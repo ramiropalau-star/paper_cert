@@ -92,6 +92,10 @@ REVIEW_REASON_DETAILS = {
         "Fecha ambigua",
         "Una fecha detectada no tiene una categoría clara.",
     ),
+    "unclear_date": (
+        "Fecha ilegible",
+        "El texto de una fecha parece corrupto o incompleto (por ejemplo por OCR); revisá la imagen original.",
+    ),
     "low_confidence": (
         "Confianza baja",
         "La confianza de la extracción está por debajo del umbral.",

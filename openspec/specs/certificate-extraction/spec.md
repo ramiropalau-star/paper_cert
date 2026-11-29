@@ -199,7 +199,7 @@ abbreviation in Catalan, Spanish, English, French, German, Portuguese, or
 Italian (e.g. "18 Setembre 2026", "18 Septiembre 2026", "5 décembre 2020",
 "3 März 2021"). Candidates containing such dates SHALL NOT be silently
 dropped: when the full value cannot be normalized they SHALL surface as
-ambiguous date evidence for review.
+unclear date evidence for review, distinct from ordering ambiguity.
 
 #### Scenario: Catalan month name parses
 
@@ -217,8 +217,8 @@ ambiguous date evidence for review.
 
 - **WHEN** a candidate mentions a month name but no parseable day/year
   (e.g. "SEPTIEMBRE 2020")
-- **THEN** it is retained as ambiguous date evidence and triggers the
-  ambiguous-date review reason
+- **THEN** it is retained as unclear date evidence and triggers the
+  unclear-date review reason, not the ambiguous-date reason
 
 ### Requirement: Deterministic date harvesting covers label-less dates
 
@@ -227,14 +227,15 @@ scan the stored page texts for date-like patterns regardless of nearby
 labels and add missing candidates with role `unknown`, so dates printed
 beside signatures or in unlabeled blocks are not lost. Harvested candidates
 SHALL be deduplicated against model-returned candidates by parsed value.
+Whether an `unknown`-role candidate escalates to review is governed by the
+classification date-escalation rules, not by harvesting itself.
 
 #### Scenario: Label-less issue block is harvested
 
 - **WHEN** the model returns no dates but page text contains "18 Setembre
   2026 · 18 Septiembre 2026 · 18 September 2026" near the signature block
-- **THEN** a date candidate is added with role `unknown` and the document
-  routes to review with the ambiguous-date reason rather than losing the
-  date entirely
+- **THEN** a date candidate is added with role `unknown` and retained as
+  date evidence rather than losing the date entirely
 
 #### Scenario: Harvest respects birth-date exclusions
 

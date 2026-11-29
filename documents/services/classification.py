@@ -58,6 +58,7 @@ CLASSIFICATION_REASON_CODES = {
     "unknown_language",
     "unknown_entity",
     "ambiguous_date",
+    "unclear_date",
     "low_confidence",
     "multiple_certificates",
     "non_certificate",
@@ -399,6 +400,9 @@ def apply_dates(certificate: Certificate) -> list[str]:
     originals = dict(date_texts.get("originals") or {})
     manual = set(certificate.manual_fields or [])
     assigned: dict[str, date] = {}
+    unclear_date_seen = False
+    ordering_ambiguous_seen = False
+    unknown_role_seen = False
     for field_name in DATE_FIELDS:
         if field_name not in manual:
             setattr(certificate, field_name, None)
@@ -419,8 +423,7 @@ def apply_dates(certificate: Certificate) -> list[str]:
         if parsed is None:
             if _looks_like_date(text):
                 originals.setdefault("detected_date", text)
-                if "ambiguous_date" not in reasons:
-                    reasons.append("ambiguous_date")
+                unclear_date_seen = True
             continue
 
         if ambiguous:
@@ -428,15 +431,26 @@ def apply_dates(certificate: Certificate) -> list[str]:
             if ordered is not None:
                 parsed, ambiguous = ordered, False
 
+        if ambiguous:
+            ordering_ambiguous_seen = True
+        if role == "unknown":
+            unknown_role_seen = True
         if ambiguous or role == "unknown":
             field_name = "detected_date"
-            if "ambiguous_date" not in reasons:
-                reasons.append("ambiguous_date")
 
         if field_name in assigned or field_name in manual:
             continue
         assigned[field_name] = parsed
         originals[field_name] = text
+
+    key_resolved = any(
+        field_name in assigned
+        for field_name in ("issue_date", "exam_date", "result_date")
+    )
+    if unclear_date_seen:
+        reasons.append("unclear_date")
+    if ordering_ambiguous_seen or (unknown_role_seen and not key_resolved):
+        reasons.append("ambiguous_date")
 
     for field_name, value in assigned.items():
         setattr(certificate, field_name, value)

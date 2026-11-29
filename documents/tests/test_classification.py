@@ -453,7 +453,107 @@ def test_month_year_candidate_is_not_fabricated():
     assert certificate.exam_date is None
     assert certificate.issue_date is None
     assert certificate.detected_date is None
+    assert "unclear_date" in certificate.review_reasons
+    assert "ambiguous_date" not in certificate.review_reasons
+
+
+def test_unknown_role_dates_do_not_block_resolved_key_date():
+    document = make_document()
+    certificate = make_certificate(
+        document,
+        date_texts={
+            "candidates": [
+                {"text": "12 May 2024", "role": "issue", "page": 1, "quote": ""},
+                {"text": "3 März 1990", "role": "unknown", "page": 1, "quote": ""},
+                {"text": "18 Septiembre 2026", "role": "unknown", "page": 1, "quote": ""},
+            ]
+        },
+    )
+
+    classify_certificate(document, store=FakeStore())
+
+    certificate.refresh_from_db()
+    assert certificate.issue_date == date(2024, 5, 12)
+    assert certificate.detected_date == date(1990, 3, 3)
+    assert "ambiguous_date" not in certificate.review_reasons
+    assert "unclear_date" not in certificate.review_reasons
+    assert certificate.date_texts["originals"]["detected_date"] == "3 März 1990"
+
+
+def test_unknown_role_date_escalates_when_no_key_date_resolved():
+    document = make_document()
+    certificate = make_certificate(
+        document,
+        entity_literal="IELTS",
+        date_texts={
+            "candidates": [{"text": "12 May 2024", "role": "unknown", "page": 1, "quote": ""}]
+        },
+    )
+
+    classify_certificate(document, store=FakeStore())
+
+    certificate.refresh_from_db()
+    assert certificate.issue_date is None
+    assert certificate.detected_date == date(2024, 5, 12)
     assert "ambiguous_date" in certificate.review_reasons
+
+
+def test_unparseable_date_text_is_unclear_not_ambiguous():
+    document = make_document()
+    certificate = make_certificate(
+        document,
+        date_texts={
+            "candidates": [
+                {"text": "12 May 2024", "role": "issue", "page": 1, "quote": ""},
+                {"text": "7 de FEBRER de 19 94", "role": "unknown", "page": 1, "quote": ""},
+            ]
+        },
+    )
+
+    classify_certificate(document, store=FakeStore())
+
+    certificate.refresh_from_db()
+    assert "unclear_date" in certificate.review_reasons
+    assert "ambiguous_date" not in certificate.review_reasons
+    assert certificate.date_texts["originals"]["detected_date"] == "7 de FEBRER de 19 94"
+
+
+def test_ordering_ambiguity_still_escalates_with_resolved_key_date():
+    document = make_document()
+    certificate = make_certificate(
+        document,
+        entity_literal="IELTS",
+        date_texts={
+            "candidates": [
+                {"text": "12 May 2024", "role": "issue", "page": 1, "quote": ""},
+                {"text": "05/06/2024", "role": "exam", "page": 1, "quote": ""},
+            ]
+        },
+    )
+
+    classify_certificate(document, store=FakeStore())
+
+    certificate.refresh_from_db()
+    assert certificate.issue_date == date(2024, 5, 12)
+    assert certificate.exam_date is None
+    assert certificate.detected_date == date(2024, 6, 5)
+    assert "ambiguous_date" in certificate.review_reasons
+    assert "unclear_date" not in certificate.review_reasons
+
+
+def test_merge_review_reasons_preserves_unclear_date():
+    from documents.services.classification import CLASSIFICATION_REASON_CODES
+    from documents.services.review_reasons import merge_review_reasons
+
+    merged = merge_review_reasons(
+        ["unclear_date", "brand_new_code"],
+        ["ambiguous_date"],
+        CLASSIFICATION_REASON_CODES,
+    )
+
+    assert merged == ["brand_new_code", "ambiguous_date"]
+    merged = merge_review_reasons([], ["unclear_date"], CLASSIFICATION_REASON_CODES)
+    assert merged == ["unclear_date"]
 
 
 def test_non_date_candidate_is_ignored():

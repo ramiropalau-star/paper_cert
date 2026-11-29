@@ -18,6 +18,17 @@ def test_known_reason_maps_to_label_and_explanation():
     assert item["code"] == "unknown_language"
 
 
+def test_unclear_date_has_distinct_label_and_explanation():
+    items = review_reason_items(["unclear_date", "ambiguous_date"])
+
+    assert [item["code"] for item in items] == ["unclear_date", "ambiguous_date"]
+    unclear, ambiguous = items
+    assert unclear["known"] is True
+    assert unclear["label"] != ambiguous["label"]
+    assert unclear["explanation"] != ambiguous["explanation"]
+    assert "OCR" in unclear["explanation"] or "ilegible" in unclear["label"].lower()
+
+
 def test_unknown_reason_falls_back_to_generic_message():
     items = review_reason_items(["brand_new_code_from_future"])
 
