@@ -388,4 +388,13 @@ EQUIVALENCES = [
         None,
         "A2",
     ),
+    # Junta Qualificadora de Coneixements de València (JQCV) / Generalitat Valenciana
+    ("Junta Qualificadora de Coneixements de València", "Certificat Oficial Administratiu de Coneixements de Valencia", None, None, "B1"),
+    ("Junta Qualificadora de Coneixements de València", "Nivell Bàsic de Valencià", None, None, "A2"),
+    ("Junta Qualificadora de Coneixements de València", "Nivell Mitjà de Valencià", None, None, "C1"),
+    ("Junta Qualificadora de Coneixements de València", "Nivell Superior de Valencià", None, None, "C2"),
+    ("Junta Qualificadora de Coneixements de València", "Prova Homologada - Nivell A2", None, None, "A2"),
+    # Kultusministerkonferenz (KMK) - DSD
+    ("Kultusministerkonferenz", "Deutsches Sprachdiplom der Kultusministerkonferenz - Erste Stufe (DSD I)", None, None, "B1"),
+    ("Kultusministerkonferenz", "Deutsches Sprachdiplom der Kultusministerkonferenz - Zweite Stufe (DSD II)", None, None, "B2"),
 ]
