@@ -105,7 +105,11 @@ Rules:
   - certificate_code: the official certificate or validation number only.
     Never put exam names, levels, result statuses (e.g. "APTO"), or scores
     here.
-  - exam: the name of the exam or certification program as printed.
+  - exam: the name of the exam or certification program as printed (e.g.
+    "PACLE C1", "B2 First", "DELE B2", "TOEFL iBT"). NEVER extract electronic
+    signature platform names, document validation systems, portafirmas, or
+    administrative stamps (e.g. "REDFirma", "Red Firma", "Portafirmas",
+    "Sede Electrónica", "CSV", "Validador") as the exam name.
   - dates: every relevant date printed in the document. Each item's "text"
     must contain ONLY the date value itself (e.g. "05/12/2020",
     "5 December 2020", "2020-09-05"), never labels such as "Date of Issue:"

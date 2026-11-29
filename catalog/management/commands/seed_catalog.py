@@ -613,6 +613,60 @@ ENTITIES = [
             ("Nivell Superior de Valencià", "val"),
         ],
     },
+    {
+        "name": "Universitat de València (UV)",
+        "date_order": "dmy",
+        "aliases": [
+            "Universitat de València (UV)",
+            "Universidad de Valencia",
+            "Centre d'Idiomes de la Universitat de València",
+            "Centre d'Idiomes UV",
+            "seu.uv.es",
+            "webges.uv.es",
+        ],
+        "exams": [
+            (
+                "PACLE B1",
+                "eng",
+                [
+                    "PACLE B1",
+                    "Prueba de Acreditación de Inglés PACLE B1",
+                    "English Assessment Test PACLE B1",
+                    "CertAcles B1",
+                ],
+            ),
+            (
+                "PACLE B2",
+                "eng",
+                [
+                    "PACLE B2",
+                    "Prueba de Acreditación de Inglés PACLE B2",
+                    "English Assessment Test PACLE B2",
+                    "CertAcles B2",
+                ],
+            ),
+            (
+                "PACLE C1",
+                "eng",
+                [
+                    "PACLE C1",
+                    "Prueba de Acreditación de Inglés PACLE C1",
+                    "English Assessment Test PACLE C1",
+                    "CertAcles C1",
+                ],
+            ),
+            (
+                "PACLE C2",
+                "eng",
+                [
+                    "PACLE C2",
+                    "Prueba de Acreditación de Inglés PACLE C2",
+                    "English Assessment Test PACLE C2",
+                    "CertAcles C2",
+                ],
+            ),
+        ],
+    },
     # Entities from the UV L2 table that had no seed entry yet
     {
         "name": "AQA",

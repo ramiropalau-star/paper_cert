@@ -205,6 +205,11 @@ EQUIVALENCES = [
     ("Universidad de Salamanca esPro", "esPro", 60, 74, "B2"),
     ("Universidad de Salamanca esPro", "esPro", 75, 89, "C1"),
     ("Universidad de Salamanca esPro", "esPro", 90, 100, "C2"),
+    # Universitat de València (PACLE / CertAcles)
+    ("Universitat de València (UV)", "PACLE B1", None, None, "B1"),
+    ("Universitat de València (UV)", "PACLE B2", None, None, "B2"),
+    ("Universitat de València (UV)", "PACLE C1", None, None, "C1"),
+    ("Universitat de València (UV)", "PACLE C2", None, None, "C2"),
     # --- DEUTSCH ---
     ("Goethe-Institut", "Start Deutsch 1", None, None, "A1"),
     ("Goethe-Institut", "Start Deutsch 2", None, None, "A2"),
