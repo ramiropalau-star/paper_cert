@@ -98,15 +98,39 @@ def test_task_poll_timeout_is_retryable(tmp_path):
 
 @respx.mock
 def test_ensure_tag_creates_missing_tag():
-    respx.get(f"{BASE_URL}/api/tags/", params={"name": "Otros"}).respond(json={"results": []})
+    respx.get(f"{BASE_URL}/api/tags/").respond(json={"results": []})
     respx.post(f"{BASE_URL}/api/tags/").respond(json={"id": 7, "name": "Otros"})
 
     assert store().ensure_tag("Otros") == 7
 
 
 @respx.mock
+def test_ensure_tag_finds_tag_beyond_first_page():
+    def tags_page(request):
+        if "page" in request.url.params:
+            return httpx.Response(
+                200,
+                json={"count": 2, "next": None, "results": [{"id": 7, "name": "Otros"}]},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "count": 2,
+                "next": f"{BASE_URL}/api/tags/?page=2",
+                "results": [{"id": 1, "name": "Idioma: English"}],
+            },
+        )
+
+    respx.get(f"{BASE_URL}/api/tags/").mock(side_effect=tags_page)
+    post = respx.post(f"{BASE_URL}/api/tags/").respond(json={"id": 9, "name": "Otros"})
+
+    assert store().ensure_tag("Otros") == 7
+    assert not post.called
+
+
+@respx.mock
 def test_add_tag_patches_document_tags():
-    respx.get(f"{BASE_URL}/api/tags/", params={"name": "Otros"}).respond(
+    respx.get(f"{BASE_URL}/api/tags/").respond(
         json={"results": [{"id": 7, "name": "Otros"}]}
     )
     respx.get(f"{BASE_URL}/api/documents/42/").respond(json={"id": 42, "tags": [1]})
@@ -118,7 +142,7 @@ def test_add_tag_patches_document_tags():
 
 @respx.mock
 def test_remove_tag_patches_document_tags():
-    respx.get(f"{BASE_URL}/api/tags/", params={"name": "Otros"}).respond(
+    respx.get(f"{BASE_URL}/api/tags/").respond(
         json={"results": [{"id": 7, "name": "Otros"}]}
     )
     respx.get(f"{BASE_URL}/api/documents/42/").respond(json={"id": 42, "tags": [1, 7]})
@@ -130,7 +154,7 @@ def test_remove_tag_patches_document_tags():
 
 @respx.mock
 def test_add_tag_is_idempotent():
-    respx.get(f"{BASE_URL}/api/tags/", params={"name": "Otros"}).respond(
+    respx.get(f"{BASE_URL}/api/tags/").respond(
         json={"results": [{"id": 7, "name": "Otros"}]}
     )
     respx.get(f"{BASE_URL}/api/documents/42/").respond(json={"id": 42, "tags": [7]})

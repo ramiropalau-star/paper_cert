@@ -206,13 +206,7 @@ class DocumentStore:
         self._request("DELETE", f"/api/documents/{document_id}/")
 
     def _find_tag(self, name: str) -> int | None:
-        response = self._request("GET", "/api/tags/", params={"name": name})
-        payload = self._json(response)
-        results = payload.get("results", []) if isinstance(payload, dict) else payload
-        for tag in results or []:
-            if tag.get("name") == name:
-                return int(tag["id"])
-        return None
+        return self.tag_catalog().get(name)
 
     def ensure_tag(self, name: str) -> int:
         existing = self._find_tag(name)
@@ -222,7 +216,9 @@ class DocumentStore:
         payload = self._json(response)
         if not isinstance(payload, dict) or "id" not in payload:
             raise PaperlessError("Paperless did not return the created tag id")
-        return int(payload["id"])
+        tag_id = int(payload["id"])
+        self.tag_catalog()[name] = tag_id
+        return tag_id
 
     def _document_tag_ids(self, document_id: str) -> list[int]:
         response = self._request("GET", f"/api/documents/{document_id}/")
