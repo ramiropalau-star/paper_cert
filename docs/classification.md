@@ -116,6 +116,11 @@ Rules without approval metadata or with `is_active = False` never apply
 (see the guardrails enforced by `CefrConversionRule.clean`). Scores are
 never converted across exams.
 
+Official conversion scales from issuer documentation (IELTS, TOEFL iBT, TOEIC,
+Cambridge English Scale for B2 First/C1 Advanced/etc., Oxford Test of English,
+Pearson PTE Academic, TCF, SIELE) are cataloged in `catalog/cefr_rules.py` and
+can be populated/re-evaluated via `manage.py load_official_cefr_rules [--reclassify]`.
+
 ## Dates
 
 Extraction returns date candidates `{text, role, page, quote}` where `text`
