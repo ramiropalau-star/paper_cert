@@ -220,6 +220,64 @@ def review_reason_items(reasons) -> list[dict]:
     return items
 
 
+LEARNING_KIND_LABELS = {
+    "language_alias": "Alias de idioma",
+    "entity_alias": "Alias de entidad",
+    "exam_alias": "Alias de examen",
+}
+
+LEARNING_SECTIONS = (
+    ("aliases_created", "Alias aprendidos"),
+    ("exams_created", "Exámenes creados"),
+    ("equivalences_created", "Equivalencias creadas"),
+    ("cefr_rules_created", "Reglas CEFR candidatas"),
+)
+
+
+def catalog_learning_display(outcome) -> dict | None:
+    """Structure a stored ``after["learning"]`` outcome for the template.
+
+    Tolerates outcomes recorded before the conflict shape stabilized:
+    every list is treated as optional and conflict entries may be plain
+    strings or dicts with missing keys.
+    """
+    if not outcome or not isinstance(outcome, dict):
+        return None
+    sections = [
+        {"title": title, "items": [str(item) for item in outcome.get(key) or []]}
+        for key, title in LEARNING_SECTIONS
+    ]
+    sections = [section for section in sections if section["items"]]
+    conflicts = []
+    for conflict in outcome.get("conflicts") or []:
+        if isinstance(conflict, dict):
+            conflicts.append(
+                {
+                    "kind_label": LEARNING_KIND_LABELS.get(
+                        str(conflict.get("kind") or ""), "Alias"
+                    ),
+                    "literal": str(conflict.get("literal") or ""),
+                    "existing": str(conflict.get("existing") or ""),
+                    "target": str(conflict.get("target") or ""),
+                }
+            )
+        else:
+            conflicts.append(
+                {
+                    "kind_label": "Conflicto",
+                    "literal": str(conflict),
+                    "existing": "",
+                    "target": "",
+                }
+            )
+    return {
+        "sections": sections,
+        "conflicts": conflicts,
+        "learned": bool(sections or conflicts),
+        "error": str(outcome.get("error") or ""),
+    }
+
+
 def confidence_display(value):
     """Return a dict with percent, raw, and band, or None for missing values."""
     if value is None:

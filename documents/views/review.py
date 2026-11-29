@@ -22,6 +22,7 @@ from core.permissions import (
 from documents.forms import CertificateEditForm
 from documents.models import Certificate, Convocatoria, Document, ReviewEvent
 from documents.review_display import (
+    catalog_learning_display,
     confidence_display,
     review_reason_items,
     veracity_breakdown_items,
@@ -112,6 +113,7 @@ def review_detail(request, pk: int):
     warnings: dict[str, str] = {}
     reason_items: list[dict] = []
     confidence = None
+    learning = None
     if certificate is not None:
         reasons = list(certificate.review_reasons or []) + list(document.review_reasons or [])
         reason_items = review_reason_items(reasons)
@@ -120,6 +122,11 @@ def review_detail(request, pk: int):
             mapped = FIELD_WARNINGS.get(reason)
             if mapped:
                 warnings[mapped[0]] = mapped[1]
+        for event in certificate.events.order_by("-created_at", "-id")[:50]:
+            outcome = (event.after or {}).get("learning")
+            if outcome:
+                learning = catalog_learning_display(outcome)
+                break
     return render(
         request,
         "documents/detail.html",
@@ -130,6 +137,7 @@ def review_detail(request, pk: int):
             "warnings": warnings,
             "reason_items": reason_items,
             "confidence": confidence,
+            "learning": learning,
             "paperless_url": _paperless_url(document),
             "can_review": can_review,
             "editing": editing,

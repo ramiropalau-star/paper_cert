@@ -12,6 +12,7 @@ from catalog.models import (
     EntityAlias,
     Equivalence,
     Exam,
+    ExamAlias,
     FormatProfile,
     Language,
 )
@@ -151,6 +152,78 @@ def test_learn_creates_exam_for_unknown_literal():
     assert outcome["exams_created"] == ["KET for Schools"]
 
 
+def test_learn_creates_exam_alias_for_literal():
+    document = make_document()
+    cert = resolved_certificate(document, exam_literal="KET for Schools", exam=None)
+    cert.exam = None
+    cert.save()
+
+    outcome = learn_from_certificate(cert, make_user())
+
+    exam = Exam.objects.get(entity__name="Cambridge English", name="KET for Schools")
+    alias = ExamAlias.objects.get(exam=exam)
+    assert alias.alias == "KET for Schools"
+    assert outcome["exams_created"] == ["KET for Schools"]
+    assert outcome["aliases_created"] == ["KET for Schools -> KET for Schools"]
+
+
+def test_learn_exam_alias_is_idempotent():
+    document = make_document()
+    cert = resolved_certificate(document, exam_literal="KET for Schools", exam=None)
+    cert.exam = None
+    cert.save()
+    user = make_user()
+
+    learn_from_certificate(cert, user)
+    second = learn_from_certificate(cert, user)
+
+    assert Exam.objects.filter(name="KET for Schools").count() == 1
+    assert ExamAlias.objects.filter(alias="KET for Schools").count() == 1
+    assert second["exams_created"] == []
+    assert second["aliases_created"] == []
+
+
+def test_learn_exam_alias_conflict_is_recorded():
+    other_exam = Exam.objects.create(
+        name="Other Exam", entity=Entity.objects.get(name="Cambridge English")
+    )
+    ExamAlias.objects.create(exam=other_exam, alias="KET for Schools")
+
+    document = make_document()
+    cert = resolved_certificate(document, exam_literal="KET for Schools", exam=None)
+    cert.exam = None
+    cert.save()
+
+    outcome = learn_from_certificate(cert, make_user())
+
+    assert Exam.objects.filter(name="KET for Schools").count() == 1
+    assert ExamAlias.objects.filter(normalized_alias="ket for schools").count() == 1
+    conflict = outcome["conflicts"][0]
+    assert conflict["kind"] == "exam_alias"
+    assert conflict["literal"] == "KET for Schools"
+    assert conflict["existing"] == "Other Exam"
+    assert conflict["target"] == "KET for Schools"
+
+
+def test_learn_alias_conflict_shape_is_stable():
+    other = Entity.objects.create(name="Other Board")
+    EntityAlias.objects.create(entity=other, alias="Shared Alias Name")
+
+    document = make_document()
+    cert = resolved_certificate(document, entity_literal="Shared Alias Name")
+
+    outcome = learn_from_certificate(cert, make_user())
+
+    conflict = outcome["conflicts"][0]
+    assert conflict == {
+        "kind": "entity_alias",
+        "literal": "Shared Alias Name",
+        "normalized": "shared alias name",
+        "existing": "Other Board",
+        "target": "Cambridge English",
+    }
+
+
 def test_learn_equivalence_creates_review_rule():
     exam = Exam.objects.get(entity__name="Cambridge English", name="B2 First")
     document = make_document()
@@ -256,6 +329,116 @@ def test_validate_runs_learning():
     assert EntityAlias.objects.filter(
         normalized_alias=normalize_catalog_text("Cambridge ESOL Exams")
     ).exists()
+
+
+def _detail_client(username: str):
+    from django.contrib.auth.models import Group
+    from django.test import Client
+
+    user = User.objects.create_user(username, password="password")
+    group, _ = Group.objects.get_or_create(name="viewer")
+    user.groups.add(group)
+    client = Client()
+    client.force_login(user)
+    return client
+
+
+def test_detail_shows_catalog_learning_outcome():
+    from django.urls import reverse
+
+    document = make_document()
+    cert = resolved_certificate(document, entity_literal="Cambridge ESOL Exams")
+    approve_certificate(cert, make_user("learner"))
+
+    response = _detail_client("learning-viewer").get(
+        reverse("documents:detail", args=[document.pk])
+    )
+
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert "Aprendizaje de catálogo" in content
+    assert "Alias aprendidos" in content
+    assert "Cambridge ESOL Exams" in content
+
+
+def test_detail_shows_learning_conflict():
+    from django.urls import reverse
+
+    document = make_document()
+    cert = resolved_certificate(document)
+    ReviewEvent.objects.create(
+        certificate=cert,
+        event_type=ReviewEvent.EventType.APPROVE,
+        after={
+            "learning": {
+                "aliases_created": [],
+                "exams_created": [],
+                "equivalences_created": [],
+                "cefr_rules_created": [],
+                "conflicts": [
+                    {
+                        "kind": "entity_alias",
+                        "literal": "Shared Alias Name",
+                        "normalized": "shared alias name",
+                        "existing": "Other Board",
+                        "target": "Cambridge English",
+                    }
+                ],
+            }
+        },
+    )
+
+    response = _detail_client("conflict-viewer").get(
+        reverse("documents:detail", args=[document.pk])
+    )
+
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert "Aprendizaje de catálogo" in content
+    assert "Shared Alias Name" in content
+    assert "Other Board" in content
+    assert "Cambridge English" in content
+
+
+def test_detail_shows_nothing_learned():
+    from django.urls import reverse
+
+    document = make_document()
+    cert = resolved_certificate(document)
+    ReviewEvent.objects.create(
+        certificate=cert,
+        event_type=ReviewEvent.EventType.VALIDATE,
+        after={
+            "learning": {
+                "aliases_created": [],
+                "exams_created": [],
+                "equivalences_created": [],
+                "cefr_rules_created": [],
+                "conflicts": [],
+            }
+        },
+    )
+
+    response = _detail_client("empty-viewer").get(
+        reverse("documents:detail", args=[document.pk])
+    )
+
+    assert response.status_code == 200
+    assert "No se aprendió conocimiento nuevo" in response.content.decode()
+
+
+def test_detail_without_learning_event_hides_section():
+    from django.urls import reverse
+
+    document = make_document()
+    resolved_certificate(document)
+
+    response = _detail_client("plain-viewer").get(
+        reverse("documents:detail", args=[document.pk])
+    )
+
+    assert response.status_code == 200
+    assert "Aprendizaje de catálogo" not in response.content.decode()
 
 
 # --- format profiles ---

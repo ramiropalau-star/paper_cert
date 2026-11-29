@@ -54,10 +54,11 @@ def _learn_aliases(certificate: Certificate, outcome: dict[str, Any]) -> None:
             if getattr(existing, owner_field + "_id") != owner.pk:
                 outcome["conflicts"].append(
                     {
-                        "kind": "alias",
+                        "kind": f"{owner_field}_alias",
                         "literal": literal,
                         "normalized": normalized,
-                        "existing": str(existing),
+                        "existing": getattr(existing, owner_field).name,
+                        "target": owner_name,
                     }
                 )
             continue
@@ -70,7 +71,8 @@ def _learn_exam(certificate: Certificate, outcome: dict[str, Any]) -> None:
 
     Only fires when the entity (and optionally language) resolved, no exam
     was matched, and the literal is non-empty. The literal becomes the exam
-    name; exact-name matching covers it without a separate alias.
+    name and is also registered as an ``ExamAlias`` so printed variants keep
+    resolving to it.
     """
     if certificate.exam_id is not None or certificate.entity_id is None:
         return
@@ -86,12 +88,29 @@ def _learn_exam(certificate: Certificate, outcome: dict[str, Any]) -> None:
     )
     if clash or not normalized:
         return
-    Exam.objects.create(
+    exam = Exam.objects.create(
         name=name,
         entity_id=certificate.entity_id,
         language_id=certificate.language_id,
     )
     outcome["exams_created"].append(name)
+    literal_normalized = _normalized(literal)
+    if literal_normalized:
+        existing = ExamAlias.objects.filter(normalized_alias=literal_normalized).first()
+        if existing is not None:
+            if existing.exam_id != exam.pk:
+                outcome["conflicts"].append(
+                    {
+                        "kind": "exam_alias",
+                        "literal": literal,
+                        "normalized": literal_normalized,
+                        "existing": existing.exam.name,
+                        "target": name,
+                    }
+                )
+        else:
+            ExamAlias.objects.create(exam=exam, alias=literal)
+            outcome["aliases_created"].append(f"{literal} -> {name}")
 
 
 def _learn_equivalence(certificate: Certificate, outcome: dict[str, Any]) -> None:

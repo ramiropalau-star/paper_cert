@@ -141,6 +141,31 @@
               — {{ certificate.duplicate_of.student_name|default:"sin nombre" }}.
               Verificá antes de aprobar.</p>
           {% endif %}
+          {% if learning %}
+            <div class="panel">
+              <h3>Aprendizaje de catálogo</h3>
+              {% if learning.error %}
+                <p class="warn">{{ learning.error }}</p>
+              {% elif learning.learned %}
+                {% for section in learning.sections %}
+                  <p><strong>{{ section.title }}:</strong></p>
+                  <ul>
+                    {% for item in section.items %}<li>{{ item }}</li>{% endfor %}
+                  </ul>
+                {% endfor %}
+                {% if learning.conflicts %}
+                  <p><strong>Conflictos de alias:</strong></p>
+                  <ul>
+                    {% for conflict in learning.conflicts %}
+                      <li>{{ conflict.kind_label }}: «{{ conflict.literal }}» ya apunta a {{ conflict.existing }}{% if conflict.target %} (se intentó {{ conflict.target }}){% endif %}</li>
+                    {% endfor %}
+                  </ul>
+                {% endif %}
+              {% else %}
+                <p class="muted">No se aprendió conocimiento nuevo del catálogo.</p>
+              {% endif %}
+            </div>
+          {% endif %}
 
           <form method="post" action="{% url 'documents:edit' document.pk %}" id="cert-form">
             {% csrf_token %}
