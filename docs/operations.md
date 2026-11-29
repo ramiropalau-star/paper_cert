@@ -310,12 +310,16 @@ Recovery events are logged as `recovery_run`, `recovery_document_requeued`,
 ./scripts/smoke.sh
 ```
 
-It waits for the app health endpoint, logs in, uploads
+Alternatively, it can be run during deployment by passing `RUN_SMOKE=1 ./deploy.sh` (standard deployments omit the smoke test by default to prevent data pollution and expedite startup).
+
+When run, it waits for the app health endpoint, logs in, uploads
 `text-certificate.pdf`, `scanned-certificate.pdf`, and `certificate.png`,
-waits for n8n to drive them to `pending_review`, approves them, generates a
-report job, runs it, and downloads the resulting `.xlsx` to
-`report-smoke.xlsx`. Requires a completed first-time setup (see above) with
-the Ollama model pulled and the n8n workflows imported.
+waits for n8n to drive them to `pending_review`, approves only those uploaded
+documents with `skip_learning=True` (so catalog knowledge and format profiles are
+not contaminated with synthetic test anchors), generates a report job, downloads
+the resulting `.xlsx` to `report-smoke.xlsx`, and cleans up the smoke documents
+upon completion. Requires a completed first-time setup (see above) with the Ollama
+model pulled and the n8n workflows imported.
 
 ## Intake channels
 

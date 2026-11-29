@@ -31,6 +31,11 @@ curl -fsS -b "$JAR" -c "$JAR" -X POST "$APP_URL/accounts/login/" \
 # Django rotates the CSRF token on login; re-read the fresh cookie value.
 CSRF=$(grep csrftoken "$JAR" | awk '{print $7}')
 
+echo "== recording initial state =="
+START_ID=$(docker compose exec -T app python manage.py shell -c \
+  "from documents.models import Document; print(Document.objects.order_by('-id').values_list('id', flat=True).first() or 0)" | tail -1 | tr -dc '0-9')
+START_ID="${START_ID:-0}"
+
 echo "== upload fixtures =="
 for f in text-certificate.pdf scanned-certificate.pdf certificate.png; do
   curl -fsS -b "$JAR" -X POST "$APP_URL/documents/upload/" \
@@ -41,37 +46,61 @@ done
 
 echo "== waiting for pipeline (n8n) =="
 for i in $(seq 1 120); do
-  PENDING=$(docker compose exec -T app python manage.py shell -c \
-    "from documents.models import Document; print(Document.objects.filter(processing_state='pending_review').count())" | tail -1)
-  [ "$PENDING" -ge 3 ] && break
+  READY=$(docker compose exec -T app python manage.py shell -c \
+    "from documents.models import Document; print(Document.objects.filter(id__gt=$START_ID, original_filename__in=['text-certificate.pdf', 'scanned-certificate.pdf', 'certificate.png'], processing_state='pending_review').count())" | tail -1 | tr -dc '0-9')
+  READY="${READY:-0}"
+  [ "$READY" -ge 3 ] && break
   sleep 5
 done
-echo "pending_review documents: $PENDING"
+echo "pending_review smoke documents: $READY"
 
-echo "== approve all pending =="
-docker compose exec -T app python manage.py shell <<'PY'
+echo "== approve uploaded smoke documents (with skip_learning=True) =="
+docker compose exec -T app python manage.py shell <<PY
 from documents.models import Document
 from documents.services.review import approve_certificate
-for doc in Document.objects.filter(processing_state="pending_review"):
+docs = Document.objects.filter(
+    id__gt=$START_ID,
+    original_filename__in=["text-certificate.pdf", "scanned-certificate.pdf", "certificate.png"],
+    processing_state="pending_review",
+)
+for doc in docs:
     cert = getattr(doc, "certificate", None)
     if cert is not None:
-        approve_certificate(cert, actor=None)
-        print("approved", doc.pk)
+        approve_certificate(cert, actor=None, skip_learning=True)
+        print("approved smoke doc", doc.pk)
 PY
 
 echo "== generate report =="
-docker compose exec -T app python manage.py shell <<'PY'
+REPORT_JOB_ID=$(docker compose exec -T app python manage.py shell <<'PY' | tail -1 | tr -dc '0-9'
 from django.contrib.auth import get_user_model
 from reports.services import create_report_job, run_report_job
 user = get_user_model().objects.filter(is_superuser=True).first()
 job = create_report_job({}, user)
 run_report_job(job.pk)
-print("report_job", job.pk, job.status, job.artifact_path)
+print(job.pk)
 PY
+)
+echo "report_job ID: $REPORT_JOB_ID"
 
 echo "== download report =="
 docker compose exec -T app python manage.py shell -c \
-  "from reports.models import ReportJob; j=ReportJob.objects.latest('id'); print(j.artifact_path)" \
+  "from reports.models import ReportJob; j=ReportJob.objects.get(id=$REPORT_JOB_ID); print(j.artifact_path)" \
   | tail -1 | xargs -I{} docker compose exec -T app cat {} > report-smoke.xlsx
 ls -la report-smoke.xlsx
+
+echo "== cleanup smoke documents and report =="
+docker compose exec -T app python manage.py shell <<PY
+from documents.models import Document
+from reports.models import ReportJob
+docs = Document.objects.filter(
+    id__gt=$START_ID,
+    original_filename__in=["text-certificate.pdf", "scanned-certificate.pdf", "certificate.png"]
+)
+count = docs.count()
+docs.delete()
+print(f"cleaned up {count} smoke documents")
+if "$REPORT_JOB_ID":
+    ReportJob.objects.filter(id=int("$REPORT_JOB_ID")).delete()
+    print("cleaned up report job $REPORT_JOB_ID")
+PY
 echo "SMOKE OK"

@@ -411,6 +411,44 @@ def test_approve_removes_manual_review_label():
     assert store.removed == [("42", "Otros")]
 
 
+def test_approve_certificate_with_skip_learning_bypasses_learning(monkeypatch):
+    reviewer = make_user("reviewer", ("reviewer",))
+    document = make_document(processing_state=Document.ProcessingState.PENDING_REVIEW)
+    certificate = _classified_certificate(document)
+
+    learning_calls = []
+    monkeypatch.setattr(
+        "documents.services.review._run_learning",
+        lambda cert, actor, event=None: learning_calls.append((cert.pk, actor)),
+    )
+
+    outcome = approve_certificate(certificate, reviewer, skip_learning=True)
+
+    assert outcome.ok is True
+    certificate.refresh_from_db()
+    document.refresh_from_db()
+    assert certificate.review_status == Certificate.ReviewStatus.APPROVED
+    assert document.processing_state == Document.ProcessingState.APPROVED
+    assert len(learning_calls) == 0
+
+
+def test_approve_certificate_default_runs_learning(monkeypatch):
+    reviewer = make_user("reviewer", ("reviewer",))
+    document = make_document(processing_state=Document.ProcessingState.PENDING_REVIEW)
+    certificate = _classified_certificate(document)
+
+    learning_calls = []
+    monkeypatch.setattr(
+        "documents.services.review._run_learning",
+        lambda cert, actor, event=None: learning_calls.append((cert.pk, actor)),
+    )
+
+    outcome = approve_certificate(certificate, reviewer)
+
+    assert outcome.ok is True
+    assert len(learning_calls) == 1
+
+
 # --- 9.5 reprocess ---
 
 

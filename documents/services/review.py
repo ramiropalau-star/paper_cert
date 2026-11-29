@@ -231,7 +231,11 @@ def _run_learning(
 
 
 def approve_certificate(
-    certificate: Certificate, actor, *, store: DocumentStore | None = None
+    certificate: Certificate,
+    actor,
+    *,
+    store: DocumentStore | None = None,
+    skip_learning: bool = False,
 ) -> ReviewOutcome:
     missing = missing_required_fields(certificate)
     if missing:
@@ -263,7 +267,8 @@ def approve_certificate(
     except StateTransitionError:
         return ReviewOutcome(ok=False, error="No se permite aprobar un certificado en este estado.")
     remove_manual_review_label(document, store=store)
-    _run_learning(certificate, actor, event=event)
+    if not skip_learning:
+        _run_learning(certificate, actor, event=event)
     return ReviewOutcome(ok=True)
 
 

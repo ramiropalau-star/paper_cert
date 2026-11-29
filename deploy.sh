@@ -16,7 +16,7 @@
 #                               DEPLOY_ADMIN_PASSWORD=admin plus
 #                               BOOTSTRAP_ALLOW_WEAK_PASSWORD=1 in .env.
 #   SKIP_MODEL=1                 skip the Ollama model pull
-#   SKIP_SMOKE=1                 skip the end-to-end smoke test
+#   RUN_SMOKE=1                  run the end-to-end smoke test (default: skipped)
 #   FORCE_ENV=1                  regenerate .env even if it exists
 #   DEPLOY_GPU=auto|gpu|cpu      GPU para Ollama (default: auto — detecta NVIDIA)
 set -euo pipefail
@@ -319,8 +319,8 @@ done
 DJANGO_USER=$(env_val DJANGO_SUPERUSER_USERNAME); DJANGO_USER=${DJANGO_USER:-admin}
 PAPERLESS_USER=$(env_val PAPERLESS_ADMIN_USER); PAPERLESS_USER=${PAPERLESS_USER:-admin}
 
-if [ "${SKIP_SMOKE:-0}" != "1" ]; then
-  log "Smoke test end-to-end (puede tardar varios minutos por Ollama)"
+if [ "${RUN_SMOKE:-0}" = "1" ]; then
+  log "Smoke test end-to-end (RUN_SMOKE=1 solicitado; puede tardar varios minutos)"
   ./scripts/smoke.sh || warn "El smoke falló — revisá 'docker compose logs app watcher ocr n8n'"
 fi
 
