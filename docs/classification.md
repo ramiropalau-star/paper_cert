@@ -133,13 +133,18 @@ wording is retained in `date_texts["originals"]`.
 
 - Candidates that embed a date inside a label (e.g. "Date of Issue:
   05/12/2020") have the date token extracted before parsing.
-- `role = unknown`, ambiguous day/month order, or unparseable text →
-  `detected_date` and the `ambiguous_date` review reason.
+- `role = unknown` or ambiguous day/month order → `detected_date`, with
+  the original text kept in `date_texts["originals"]`.
 - Ambiguous numeric dates (e.g. `05/06/2024`) are disambiguated by the
   resolved entity's `date_order` field (`dmy` or `mdy`, seeded per
   catalog entity — `dmy` for European bodies, `mdy` for ETS/TOEIC/
   Duolingo/Michigan). Entities without `date_order` keep the date in
   `detected_date` for review.
+- Review escalation is proportional to missing key dates: unparseable
+  date-like text (e.g. OCR-broken `"19 94"`) produces `unclear_date`;
+  unresolved day/month ordering produces `ambiguous_date`; and parsed
+  `unknown`-role candidates (birthdates, legal-footer dates) only produce
+  `ambiguous_date` when no issue, exam, or result date resolved.
 - The first parseable candidate per field wins.
 
 ## Review reasons
@@ -152,6 +157,7 @@ Classification writes these codes to `certificate.review_reasons`:
 | `unknown_language` | language literal not in catalog |
 | `unknown_entity` | entity literal not in catalog ("Entidad pendiente de identificar") |
 | `ambiguous_date` | date role or day/month order uncertain |
+| `unclear_date` | date-like text appears corrupted or incomplete (e.g. OCR damage) |
 | `low_confidence` | overall confidence below `APP_CONFIDENCE_REVIEW_THRESHOLD` |
 | `multiple_certificates` | file appears to contain several certificates |
 | `non_certificate` | document is not a language certificate |

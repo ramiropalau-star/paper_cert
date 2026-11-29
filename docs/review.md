@@ -61,7 +61,8 @@ preserves the active gallery filters on redirect.
 `/documents/<id>/` shows the document metadata (filename, processing state,
 text method `embedded`/`ocr`/`mixed`, page count, fingerprint), a link to the
 original in Paperless-ngx, the extracted fields with per-field evidence
-quotes, review warnings mapped from review reasons, and the review actions.
+quotes, review warnings mapped from review reasons, the latest catalog
+learning outcome when one exists, and the review actions.
 
 The detail page offers **Anterior/Siguiente** buttons that walk the
 pending-review queue (ordered by upload date), plus a link back to the
@@ -74,6 +75,7 @@ Field warnings:
 | `unknown_language` | Idioma no identificado |
 | `unknown_entity` | Entidad pendiente de identificar |
 | `ambiguous_date` | Fecha ambigua o sin categoría |
+| `unclear_date` | Fecha ilegible o incompleta |
 | `low_confidence` | Confianza baja |
 | `missing_essential_fields` | Faltan campos obligatorios |
 | `multiple_certificates` | Posibles múltiples certificados |
@@ -234,14 +236,23 @@ blocking the decision):
 - Printed literals that resolved to catalog entries are saved as aliases, so
   the next document with the same wording classifies automatically.
 - A manually assigned entity/exam on an unknown literal creates the missing
-  `Exam` entry (entities can also be created inline via catalog resolution).
+  `Exam` entry (entities can also be created inline via catalog resolution);
+  the printed literal is also registered as an `ExamAlias` of the new exam.
 - A manually corrected UV L2 equivalence creates an unbanded `Equivalence`
   rule (`source="review"`) when none exists for that exam/level.
 - A manually corrected CEFR level creates an **inactive**
   `CefrConversionRule` candidate pinned to the observed score; a human must
   widen the band and activate it.
 - Conflicting aliases are never overwritten; they are recorded in the
-  learning outcome attached to the approve/validate `ReviewEvent`.
+  learning outcome attached to the approve/validate `ReviewEvent` with the
+  literal, the entry it already maps to, and the intended target.
+
+The latest learning outcome is shown on the detail page under
+**Aprendizaje de catálogo**: created aliases, exams, equivalences, and CEFR
+rule candidates are listed with human labels, alias conflicts show both
+catalog targets for manual resolution, and a certificate that learned
+nothing says so plainly. Outcomes recorded before this section existed
+render with whatever keys they carry.
 
 `python manage.py learn_from_history [--dry-run]` replays the same learning
 over already-approved/validated certificates (idempotent).
