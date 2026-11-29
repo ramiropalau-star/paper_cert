@@ -86,3 +86,29 @@ def test_purge_smoke_fixtures_rebuild_profiles():
     # With no approved samples remaining, profile is deactivated
     assert profile.is_active is False
     assert not Document.objects.filter(pk=smoke_doc.pk).exists()
+
+
+@pytest.mark.django_db
+def test_purge_smoke_fixtures_calls_paperless_delete(monkeypatch):
+    mock_store = pytest.importorskip("unittest.mock").MagicMock()
+    mock_store.list_documents.return_value = [
+        {
+            "id": "73",
+            "title": "scanned-certificate",
+            "original_file_name": "scanned-certificate.pdf",
+        },
+        {"id": "99", "title": "real", "original_file_name": "real-doc.pdf"},
+    ]
+    monkeypatch.setattr(
+        "documents.management.commands.purge_smoke_fixtures.build_document_store",
+        lambda: mock_store,
+    )
+
+    doc = make_document(original_filename="scanned-certificate.pdf", paperless_document_id="73")
+    out = StringIO()
+    call_command("purge_smoke_fixtures", stdout=out)
+
+    output = out.getvalue()
+    assert "Purging 1 document(s) from Paperless-ngx" in output
+    mock_store.delete_document.assert_called_once_with("73")
+    assert not Document.objects.filter(pk=doc.pk).exists()
