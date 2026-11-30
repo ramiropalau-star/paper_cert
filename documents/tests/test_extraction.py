@@ -15,6 +15,7 @@ from documents.services.extraction import (
     PROMPT_VERSION,
     SYSTEM_PROMPT,
     ExtractionPayload,
+    _persist_certificate,
     _validate_evidence,
     build_messages,
     document_text,
@@ -620,6 +621,54 @@ def test_invalid_date_evidence_is_dropped_not_fatal():
     assert payload.dates[0].text == "12 May 2024"
 
 
+def test_date_candidate_dropped_when_quote_lacks_value():
+    """A real page quote attached to a fabricated date is not evidence."""
+    page_text = (
+        PAGE_TEXT + "\nId: UV-REDFirma-4751635 Cod. Verificació: H480BGXM95JWD2R2\n"
+    )
+    payload = ExtractionPayload.model_validate(
+        payload_dict(
+            dates=[
+                {
+                    "text": "2023-10-12",
+                    "role": "issue",
+                    "page": 1,
+                    "quote": "Id: UV-REDFirma-4751635 Cod. Verificació: H480BGXM95JWD2R2",
+                },
+                {
+                    "text": "12 May 2024",
+                    "role": "issue",
+                    "page": 1,
+                    "quote": "issued 12 May 2024",
+                },
+            ]
+        )
+    )
+
+    _validate_evidence(payload, {1: page_text})
+
+    assert [candidate.text for candidate in payload.dates] == ["12 May 2024"]
+
+
+def test_date_candidate_kept_when_quote_has_same_date_other_format():
+    payload = ExtractionPayload.model_validate(
+        payload_dict(
+            dates=[
+                {
+                    "text": "2024-05-12",
+                    "role": "issue",
+                    "page": 1,
+                    "quote": "issued 12 May 2024",
+                },
+            ]
+        )
+    )
+
+    _validate_evidence(payload, {1: PAGE_TEXT})
+
+    assert len(payload.dates) == 1
+
+
 def test_invalid_literal_evidence_marks_field_unverified():
     payload = ExtractionPayload.model_validate(
         payload_dict(student_name=field("Ada Lovelace", quote="missing quote"))
@@ -779,14 +828,25 @@ def test_issue_date_fallback_fills_empty_dates():
 
 def test_second_pass_recovers_missing_score_and_date():
     document = make_document()
-    add_page(document, 1, "Cambridge English B2 First CERT-123 English quote text")
+    add_page(
+        document,
+        1,
+        "Cambridge English B2 First CERT-123 English quote text\nissued 12 May 2024",
+    )
     primary = payload_dict(
         score={"value": None, "evidence": None, "confidence": None},
         dates=[],
     )
     focused = payload_dict(
         score=field("99", quote="quote"),
-        dates=[{"text": "12 May 2024", "role": "issue", "page": 1, "quote": "quote"}],
+        dates=[
+            {
+                "text": "12 May 2024",
+                "role": "issue",
+                "page": 1,
+                "quote": "issued 12 May 2024",
+            }
+        ],
     )
     llm = FakeLlm([json.dumps(primary), json.dumps(focused)])
 
@@ -973,7 +1033,7 @@ def test_non_certificate_reextract_recomputes_derived():
         certificate_code=field(None),
         dates=[
             {
-                "text": "3 March 2021",
+                "text": "12 May 2024",
                 "role": "issue",
                 "page": 1,
                 "quote": "issued 12 May 2024",
@@ -996,7 +1056,7 @@ def test_non_certificate_reextract_recomputes_derived():
     assert old.cefr_level == "A1"
     assert old.equivalence == ""
     assert old.exam_id is None
-    assert old.issue_date == date(2021, 3, 3)
+    assert old.issue_date == date(2024, 5, 12)
     assert old.duplicate_of_id is None
 
 
@@ -1059,3 +1119,80 @@ def test_invalid_extraction_marks_stale_and_success_clears():
     document.refresh_from_db()
     assert "stale_extraction" not in (certificate.review_reasons or [])
     assert "stale_extraction" not in (document.review_reasons or [])
+
+
+# --- deterministic exam rescue via pre-detection ---
+
+
+_PRE_MATCH = {
+    "result": "match",
+    "exam": "PACLE C1",
+    "exam_id": 285,
+    "entity_id": 47,
+    "confidence": 1.0,
+    "margin": 0.33,
+}
+
+
+def test_persist_rescues_unevidenced_exam_from_pre_detection():
+    document = make_document()
+    add_page(document, 1, "ENGLISH ASSESSMENT TEST PACLE C1\nObtingut per Ariadna")
+    payload = ExtractionPayload.model_validate(
+        payload_dict(
+            exam={
+                "value": "CEFR (Common European Framework of Reference for Languages)",
+                "evidence": None,
+                "confidence": 0.0,
+            }
+        )
+    )
+
+    certificate = _persist_certificate(document, payload, set(), pre_detection=_PRE_MATCH)
+
+    assert certificate.exam_literal == "PACLE C1"
+    assert "PACLE C1" in certificate.evidence["exam"]["quote"]
+    assert "exam_literal" in certificate.unverified_fields
+
+
+def test_persist_rescues_unverified_exam_from_pre_detection():
+    document = make_document()
+    add_page(document, 1, "ENGLISH ASSESSMENT TEST PACLE C1")
+    payload = ExtractionPayload.model_validate(
+        payload_dict(exam=field("CEFR (Common European Framework)", quote="missing quote"))
+    )
+
+    certificate = _persist_certificate(
+        document, payload, {"exam_literal"}, pre_detection=_PRE_MATCH
+    )
+
+    assert certificate.exam_literal == "PACLE C1"
+
+
+def test_persist_keeps_evidenced_exam_literal():
+    document = make_document()
+    add_page(document, 1, PAGE_TEXT)
+    payload = ExtractionPayload.model_validate(payload_dict())
+
+    certificate = _persist_certificate(document, payload, set(), pre_detection=_PRE_MATCH)
+
+    assert certificate.exam_literal == "B2 First"
+
+
+def test_persist_keeps_exam_when_pre_detection_not_match():
+    document = make_document()
+    add_page(document, 1, "ENGLISH ASSESSMENT TEST PACLE C1")
+    payload = ExtractionPayload.model_validate(
+        payload_dict(
+            exam={
+                "value": "CEFR (Common European Framework)",
+                "evidence": None,
+                "confidence": 0.0,
+            }
+        )
+    )
+
+    certificate = _persist_certificate(
+        document, payload, set(), pre_detection={"result": "ambiguous"}
+    )
+
+    assert certificate.exam_literal == "CEFR (Common European Framework)"
