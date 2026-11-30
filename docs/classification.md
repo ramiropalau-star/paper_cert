@@ -119,7 +119,7 @@ never converted across exams.
 Official conversion scales from issuer documentation (IELTS, TOEFL iBT, TOEIC,
 Cambridge English Scale for B2 First/C1 Advanced/etc., Oxford Test of English,
 Pearson PTE Academic, TCF, SIELE) are cataloged in `catalog/cefr_rules.py` and
-can be populated/re-evaluated via `manage.py load_official_cefr_rules [--reclassify]`.
+can be populated/re-evaluated via `manage.py load_official_cefr_rules [--reclassify]`. With `--include-approved`, approved certificates are recomputed too (each change writes a `recompute` review event). Catalog edits propagate automatically: saving an equivalence or changing an entity's `date_order` recomputes derived values for pending/validated certificates and reports approved-certificate drift; `manage.py recompute_derived [--exam ID] [--entity ID] [--include-approved] [--dry-run]` repairs drift from admin edits.
 
 ## Dates
 

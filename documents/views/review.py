@@ -29,8 +29,6 @@ from documents.review_display import (
     veracity_display,
 )
 from documents.services.catalog_resolution import unresolved_catalog_fields
-from documents.services.classification import classify_certificate
-from documents.services.extraction import extract_certificate
 from documents.services.field_aliases import teach_alias as teach_field_alias
 from documents.services.review import (
     FIELD_LABELS,
@@ -40,11 +38,6 @@ from documents.services.review import (
     release_manual_field,
     reprocess_document,
     validate_certificate,
-)
-from documents.services.state import (
-    StateTransitionError,
-    transition_certificate,
-    transition_document,
 )
 from documents.services.verifiers import verify_at_source
 
@@ -98,7 +91,7 @@ def review_detail(request, pk: int):
         pk=pk,
     )
     certificate = getattr(document, "certificate", None)
-    form = CertificateEditForm(initial=_edit_initial(certificate))
+    form = CertificateEditForm(initial=_edit_initial(certificate), certificate=certificate)
     can_review = can_review_documents(request.user)
     editing = bool(can_review and certificate is not None and request.GET.get("edit") == "1")
 
@@ -164,6 +157,11 @@ def review_detail(request, pk: int):
             ),
             "teach_alias_fields": TEACH_ALIAS_FIELDS if can_review else (),
             "duplicate_of": certificate.duplicate_of if certificate else None,
+            "duplicate_copies": (
+                certificate.duplicates.select_related("document")
+                if certificate is not None
+                else []
+            ),
             "convocatorias": Convocatoria.objects.all(),
         },
     )
@@ -191,6 +189,7 @@ def _edit_initial(certificate) -> dict:
         "language": certificate.language,
         "entity": certificate.entity,
         "exam": certificate.exam,
+        "version": certificate.updated_at.isoformat(),
     }
 
 
@@ -203,11 +202,16 @@ def review_edit(request, pk: int):
     if certificate is None:
         messages.error(request, "El documento no tiene datos para editar.")
         return redirect("documents:list")
-    form = CertificateEditForm(request.POST)
+    form = CertificateEditForm(request.POST, certificate=certificate)
     if not form.is_valid():
         messages.error(request, "Revisá los campos: hay valores inválidos.")
         return redirect("documents:detail", pk=document.pk)
-    outcome = apply_manual_edit(certificate, form.to_certificate_values(), request.user)
+    outcome = apply_manual_edit(
+        certificate,
+        form.to_certificate_values(),
+        request.user,
+        version=form.cleaned_data.get("version") or None,
+    )
     if outcome.ok:
         messages.success(request, "Cambios guardados.")
         for note in outcome.notes:
@@ -470,42 +474,19 @@ def review_reextract(request, pk: int):
     """Re-run extraction + classification directly, bypassing the n8n webhook."""
     document = get_object_or_404(Document, pk=pk)
     certificate = getattr(document, "certificate", None)
-    before_state = document.processing_state
     before_values = (
         {name: getattr(certificate, name) for name in REEXTRACT_DIFF_FIELDS}
         if certificate is not None
         else {}
     )
-    try:
-        with transaction.atomic():
-            transition_document(
-                document,
-                Document.ProcessingState.STORED,
-                fields={"error_reason": ""},
-                reprocess=True,
-            )
-            if certificate is not None:
-                transition_certificate(
-                    certificate, Certificate.ReviewStatus.PENDING, reprocess=True
-                )
-            if certificate is not None:
-                ReviewEvent.objects.create(
-                    certificate=certificate,
-                    event_type=ReviewEvent.EventType.REEXTRACT,
-                    actor=request.user,
-                    before={"processing_state": before_state},
-                    after={"processing_state": Document.ProcessingState.STORED},
-                )
-    except StateTransitionError:
-        messages.error(request, "No se permite re-extraer un documento en este estado.")
-        return redirect("documents:detail", pk=document.pk)
+    from documents.services.reextraction import reextract_document
 
-    transition_document(document, Document.ProcessingState.TEXT_READY)
-    extract_result = extract_certificate(document)
+    outcome = reextract_document(document, request.user)
+    if not outcome.ok and outcome.extract_result is None:
+        messages.error(request, outcome.error)
+        return redirect("documents:detail", pk=document.pk)
+    extract_result = outcome.extract_result
     document.refresh_from_db()
-    if document.processing_state == Document.ProcessingState.EXTRACTED:
-        classify_certificate(document)
-        document.refresh_from_db()
     certificate = getattr(document, "certificate", None)
     if certificate is not None and before_values:
         changes = [

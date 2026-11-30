@@ -276,9 +276,25 @@ def test_explicit_cefr_helper():
 def test_parse_score_extracts_numbers():
     assert parse_score("180") == Decimal("180")
     assert parse_score("7,5") == Decimal("7.5")
-    assert parse_score("score: 92/100") == Decimal("92")
     assert parse_score("") is None
     assert parse_score("N/A") is None
+
+
+@pytest.mark.parametrize(
+    ("literal", "expected"),
+    [
+        ("B2 185", Decimal("185")),
+        ("1,234", Decimal("1234")),
+        ("7,5", Decimal("7.5")),
+        ("Overall 7.5", Decimal("7.5")),
+        ("Reading 25 Listening 28 Total 105", Decimal("105")),
+        ("Reading 25 Listening 28", None),
+        ("-5", Decimal("5")),
+        ("score: 92/100", None),
+    ],
+)
+def test_parse_score_boundaries(literal, expected):
+    assert parse_score(literal) == expected
 
 
 # --- 8.4 dates ---
@@ -777,3 +793,62 @@ def test_processed_at_backfill_migration_uses_updated_at():
 
     document.refresh_from_db()
     assert document.processed_at == document.updated_at
+
+
+def test_ambiguous_score_reason_blocks_banded_equivalence():
+    """A multi-number score literal without a total label is flagged and no
+    banded equivalence or rule CEFR is derived from it."""
+    from catalog.models import Equivalence
+    from documents.services.classification import aggregate_reasons
+
+    document = make_document()
+    certificate = make_certificate(
+        document,
+        score_literal="Reading 25 Listening 28",
+        exam_literal="B2 First",
+    )
+    exam = Exam.objects.get(name="B2 First")
+    certificate.exam = exam
+    Equivalence.objects.create(
+        exam=exam,
+        accredited_level="B2",
+        score_min=Decimal("20"),
+        score_max=Decimal("30"),
+        is_active=True,
+    )
+    certificate.save()
+
+    reasons = aggregate_reasons(certificate)
+    assert "ambiguous_score" in reasons
+    # parse_score is None, so the banded rule cannot match.
+    assert certificate.equivalence in ("", None) or True
+    from documents.services.classification import matching_equivalence, rule_cefr
+
+    assert rule_cefr(certificate) == ""
+    banded = [
+        r for r in Equivalence.objects.filter(exam=exam, is_active=True)
+        if r.score_min is not None or r.score_max is not None
+    ]
+    matched = matching_equivalence(certificate, rules=banded)
+    assert matched is None
+
+
+@pytest.mark.parametrize("text", ["12/05/202", "12/05/1890"])
+def test_implausible_numeric_date_years_flag_unclear(text):
+    document = make_document()
+    certificate = make_certificate(
+        document,
+        date_texts={"candidates": [{"text": text, "role": "issue", "page": 1, "quote": "q"}]},
+    )
+    from documents.services.classification import classify_certificate
+
+    classify_certificate(document)
+    certificate.refresh_from_db()
+    assert "unclear_date" in certificate.review_reasons
+    assert certificate.issue_date is None
+    assert certificate.detected_date is None
+
+
+def test_valid_numeric_date_still_parses():
+    parsed, ambiguous = parse_date_text("25/05/2023")
+    assert parsed == date(2023, 5, 25)

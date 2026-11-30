@@ -110,18 +110,16 @@ def resolve_catalog_field(
 
     outcome = ResolutionOutcome(ok=True, alias_conflict=alias_conflict)
     if reclassify:
-        _maybe_reclassify(certificate, outcome)
+        _maybe_reclassify(certificate, outcome, actor=actor)
     return outcome
 
 
-def _maybe_reclassify(certificate: Certificate, outcome: ResolutionOutcome) -> None:
+def _maybe_reclassify(certificate: Certificate, outcome: ResolutionOutcome, actor=None) -> None:
     document = certificate.document
     if document.processing_state != Document.ProcessingState.PENDING_REVIEW:
         return
-    result = reclassify_document(document)
-    if result.error:
-        outcome.reclassify_error = result.error
-    elif result.refused:
-        outcome.reclassify_error = result.error or "classification refused"
+    result = reclassify_document(document, actor=actor)
+    if not result.ok:
+        outcome.reclassify_error = result.error or "recompute failed"
     else:
         outcome.reclassified = True

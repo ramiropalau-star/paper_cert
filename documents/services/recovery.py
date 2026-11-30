@@ -47,6 +47,7 @@ class StaleItem:
 class RecoveryReport:
     stale_documents: list[StaleItem] = field(default_factory=list)
     stale_reports: list[StaleItem] = field(default_factory=list)
+    queued_documents: int = 0
     requeued_documents: int = 0
     failed_documents: int = 0
     retried_reports: int = 0
@@ -107,7 +108,19 @@ def _fail_document(document: Document, reason: str, now) -> None:
     )
 
 
-def _recover_document(document_id: int, cutoff, max_attempts, now) -> str:
+def _still_queued(document: Document, now, queue_wait_seconds: float) -> bool:
+    """True while a delivered trigger has not started any pipeline stage."""
+    enqueued_at = document.enqueued_at
+    if enqueued_at is None:
+        return False
+    if document.stage_started_at is not None and document.stage_started_at >= enqueued_at:
+        return False
+    return (now - enqueued_at).total_seconds() < queue_wait_seconds
+
+
+def _recover_document(
+    document_id: int, cutoff, max_attempts, now, queue_wait_seconds: float
+) -> str:
     """Recover one document inside a row lock; returns the action taken."""
     with transaction.atomic():
         document = Document.objects.select_for_update().get(pk=document_id)
@@ -117,6 +130,9 @@ def _recover_document(document_id: int, cutoff, max_attempts, now) -> str:
         if document.processing_state == S.RECEIVED:
             _fail_document(document, REASON_ORPHANED, now)
             return "failed"
+
+        if _still_queued(document, now, queue_wait_seconds):
+            return "queued"
 
         if document.recovery_attempts >= max_attempts:
             _fail_document(document, REASON_EXHAUSTED, now)
@@ -194,6 +210,9 @@ def recover_stuck(
     attempts_limit = int(
         max_attempts if max_attempts is not None else app.get("recovery_max_attempts") or 0
     )
+    queue_wait_seconds = float(
+        app.get("recovery_max_queue_wait_seconds") or 21600
+    )
     now = timezone.now()
     cutoff = now - timedelta(seconds=stale_seconds)
     report = RecoveryReport()
@@ -208,11 +227,15 @@ def recover_stuck(
 
     for item in report.stale_documents:
         try:
-            action = _recover_document(item.pk, cutoff, attempts_limit, now)
+            action = _recover_document(
+                item.pk, cutoff, attempts_limit, now, queue_wait_seconds
+            )
         except Exception:
             logger.exception("recovery_document_error", extra={"document_id": item.pk})
             continue
-        if action == "requeued":
+        if action == "queued":
+            report.queued_documents += 1
+        elif action == "requeued":
             report.requeued_documents += 1
         elif action == "failed":
             report.failed_documents += 1
@@ -234,6 +257,7 @@ def recover_stuck(
             "outcome": "completed",
             "stale_documents": len(report.stale_documents),
             "stale_reports": len(report.stale_reports),
+            "queued_documents": report.queued_documents,
             "requeued_documents": report.requeued_documents,
             "failed_documents": report.failed_documents,
             "retried_reports": report.retried_reports,

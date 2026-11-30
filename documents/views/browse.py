@@ -29,7 +29,6 @@ PROCESSING_STATES = [
     Document.ProcessingState.STORED.value,
     Document.ProcessingState.TEXT_READY.value,
     Document.ProcessingState.EXTRACTED.value,
-    Document.ProcessingState.CLASSIFIED.value,
 ]
 
 
@@ -44,7 +43,12 @@ def _has_source_discrepancy(certificate) -> bool:
 
 
 def _attach_equivalence_info(certificates: list) -> None:
-    """Annotate each certificate with its matching UV L2 rule and tooltip."""
+    """Annotate each certificate with its matching UV L2 rule and tooltip.
+
+    The displayed value is always the stored ``certificate.equivalence``;
+    the live rule lookup only feeds a drift hint when the catalog table
+    would now produce a different level.
+    """
     exam_ids = {c.exam_id for c in certificates if c.exam_id}
     rules_by_exam: dict[int, list] = {}
     for rule in (
@@ -55,9 +59,18 @@ def _attach_equivalence_info(certificates: list) -> None:
         rules_by_exam.setdefault(rule.exam_id, []).append(rule)
     for certificate in certificates:
         rules = rules_by_exam.get(certificate.exam_id, [])
-        certificate.equivalence_tip = equivalence_tooltip(certificate, rules)
         rule = matching_equivalence(certificate, rules)
         certificate.equivalence_rule_pk = rule.pk if rule is not None else None
+        live_level = rule.accredited_level if rule is not None else ""
+        stored_level = certificate.equivalence or ""
+        certificate.equivalence_drift = stored_level != live_level
+        tip = equivalence_tooltip(certificate, rules)
+        if certificate.equivalence_drift:
+            tip += (
+                f" La tabla vigente daría {live_level or '—'} "
+                f"(almacenado: {stored_level or '—'})."
+            )
+        certificate.equivalence_tip = tip
 
 
 @login_required

@@ -3,7 +3,9 @@
 Byte-level fingerprints only catch identical files; the same certificate
 re-downloaded or re-exported arrives with different bytes. Once a certificate
 is classified we can compare identity signals: certificate code first, then
-student + exam/date corroboration when no code is available.
+student + exam/date corroboration when no code is available. Matching runs on
+the indexed ``identity_code_key``/``identity_name_key`` columns so the query
+count stays bounded regardless of how many certificates an entity has.
 """
 
 from __future__ import annotations
@@ -12,13 +14,6 @@ from documents.models import Certificate
 from documents.services.review_reasons import merge_review_reasons
 
 DUPLICATE_REASON = "possible_duplicate"
-
-# Certificates in these states still occupy the identity; rejected ones do not.
-_LIVE_STATUSES = (
-    Certificate.ReviewStatus.PENDING,
-    Certificate.ReviewStatus.VALIDATED,
-    Certificate.ReviewStatus.APPROVED,
-)
 
 # Reason codes owned by duplicate detection when refreshing flags outside the
 # classification stage (e.g. after a manual edit).
@@ -58,34 +53,42 @@ def _identity_corroborates(cert: Certificate, other: Certificate) -> bool:
     return shared
 
 
+def _live_others(certificate: Certificate):
+    return (
+        Certificate.objects.filter(entity_id=certificate.entity_id)
+        .exclude(pk=certificate.pk)
+        .exclude(review_status=Certificate.ReviewStatus.REJECTED)
+    )
+
+
 def find_duplicate_certificate(certificate: Certificate) -> Certificate | None:
     """Return the live certificate this one duplicates, or None.
 
     Code match wins when both sides carry a code. Without a code on this
     certificate, falls back to entity + student name + corroborating
-    exam/date signals.
+    exam/date signals. Queries use the indexed identity keys and return at
+    most one row for the code path.
     """
     if certificate.entity_id is None or certificate.pk is None:
         return None
-    others = (
-        Certificate.objects.filter(entity_id=certificate.entity_id)
-        .exclude(pk=certificate.pk)
-        .exclude(review_status=Certificate.ReviewStatus.REJECTED)
-        .select_related("document")
-    )
-    code = _compact(certificate.certificate_code)
-    if code:
-        for other in others:
-            if _compact(other.certificate_code) == code:
-                return other
-        return None
+    code_key = certificate.identity_code_key or _compact(certificate.certificate_code)
+    if code_key:
+        return (
+            _live_others(certificate)
+            .filter(identity_code_key=code_key)
+            .order_by("pk")
+            .first()
+        )
 
-    name = _compact(certificate.student_name)
-    if not name:
+    name_key = certificate.identity_name_key or _compact(certificate.student_name)
+    if not name_key:
         return None
-    for other in others:
-        if _compact(other.student_name) != name:
-            continue
+    for other in (
+        _live_others(certificate)
+        .filter(identity_name_key=name_key)
+        .select_related("document")
+        .order_by("pk")
+    ):
         if _identity_corroborates(certificate, other):
             return other
     return None
@@ -117,3 +120,38 @@ def refresh_duplicate_flag(certificate: Certificate) -> Certificate | None:
         document.review_reasons = doc_reasons
         document.save(update_fields=["review_reasons", "updated_at"])
     return other
+
+
+def recompute_duplicate_flags(certificate: Certificate) -> None:
+    """Refresh duplicate flags for ``certificate`` and its flag neighborhood.
+
+    Walks a worklist: the certificate itself, every certificate whose
+    ``duplicate_of`` points at it, its current match target, and each match
+    discovered while refreshing — so both sides of a pair stay flagged and
+    rejecting or editing an original clears stale pointers everywhere. A
+    rejected seed is never rewritten but its neighbors still are.
+    """
+    processed: set[int] = set()
+    stack = [certificate]
+    while stack:
+        current = stack.pop()
+        if current.pk in processed:
+            continue
+        processed.add(current.pk)
+
+        neighbor_pks = set(
+            Certificate.objects.filter(duplicate_of=current).values_list(
+                "pk", flat=True
+            )
+        )
+        if current.duplicate_of_id:
+            neighbor_pks.add(current.duplicate_of_id)
+
+        if current.review_status != Certificate.ReviewStatus.REJECTED:
+            match = refresh_duplicate_flag(current)
+            if match is not None:
+                neighbor_pks.add(match.pk)
+
+        for pk in neighbor_pks:
+            if pk not in processed:
+                stack.append(Certificate.objects.get(pk=pk))

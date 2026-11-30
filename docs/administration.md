@@ -20,6 +20,22 @@ Roles are Django groups with a cumulative hierarchy
 | Reports: list, detail, download | ✅ | ✅ | ✅ |
 | Catalog: equivalence table (read) | ✅ | ✅ | ✅ |
 | Catalog: entity/exam/alias/equivalence edits | — | ✅ | ✅ |
+
+Editing an equivalence or an entity's `date_order` recomputes the stored
+derived values (CEFR, UV L2 equivalence, dates, reasons, duplicate flags) of
+every non-finalized certificate in scope and reports the counts
+(`updated` / `unchanged` / approved drift) in the success message. Approved
+certificates are never changed implicitly; use the commands below to audit
+and optionally update them:
+
+```bash
+docker compose exec app python manage.py recompute_derived --dry-run
+docker compose exec app python manage.py recompute_derived --exam <id> --entity <id>
+docker compose exec app python manage.py recompute_derived --include-approved
+```
+
+`load_official_cefr_rules --reclassify` uses the same recompute path and
+accepts `--include-approved` for audited updates of approved rows.
 | Issuer learning: format profiles, field aliases, convocatorias | — | ✅ | ✅ |
 | Verifier configs (`/verifier-configs/`) | — | ✅ | ✅ |
 | Verifier `auth` block (credential env-var wiring) | — | read-only | ✅ |

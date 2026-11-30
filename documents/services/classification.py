@@ -68,10 +68,11 @@ CLASSIFICATION_REASON_CODES = {
     "entity_mismatch",
     "possible_duplicate",
     "cefr_discrepancy",
+    "ambiguous_score",
+    "stale_extraction",
 }
 
 SKIPPED_STATES = {
-    Document.ProcessingState.CLASSIFIED.value,
     Document.ProcessingState.PENDING_REVIEW.value,
     Document.ProcessingState.APPROVED.value,
     Document.ProcessingState.REJECTED.value,
@@ -80,12 +81,23 @@ SKIPPED_STATES = {
 RUNNABLE_STATES = {Document.ProcessingState.EXTRACTED.value}
 
 CEFR_TOKEN = re.compile(r"(?<![A-Za-z0-9])[ABC][12](?![A-Za-z0-9])", re.IGNORECASE)
-SCORE_NUMBER = re.compile(r"-?\d+(?:[.,]\d+)?")
-NUMERIC_DATE = re.compile(r"^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$")
+# Boundary-aware score token: a thousands group ("1,234"/"1.234") or a plain
+# number with at most two decimals ("7,5"/"7.5"). Digits glued to letters
+# ("B2", "C1") and signs are excluded.
+SCORE_TOKEN = re.compile(
+    r"(?<![A-Za-z0-9.,])\d{1,3}(?:[.,]\d{3})+(?!\d)"
+    r"|(?<![A-Za-z0-9.,])\d+(?:[.,]\d{1,2})?(?![A-Za-z0-9])"
+)
+TOTAL_SCORE_LABEL_RE = re.compile(
+    r"(?<![A-Za-z])(?:total|overall|global|puntuaci[oó]n\s+total|gesamt"
+    r"|totale|score\s+final)(?![A-Za-z])",
+    re.IGNORECASE,
+)
+NUMERIC_DATE = re.compile(r"^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2}|\d{4})$")
 ISO_DATE = re.compile(r"^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})$")
 EMBEDDED_DATE_TOKEN = re.compile(
     r"\d{4}[/\-.]\d{1,2}[/\-.]\d{1,2}"
-    r"|\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}"
+    r"|\d{1,2}[/\-.]\d{1,2}[/\-.](?:\d{2}|\d{4})(?!\d)"
     r"|\d{1,2}(?:st|nd|rd|th)?\s+(?:de\s+)?[A-Za-zÀ-ÿ.]+\s+(?:de\s+)?\d{4}"
     r"|[A-Za-zÀ-ÿ]+\s+\d{1,2},?\s+\d{4}",
     re.IGNORECASE,
@@ -202,16 +214,42 @@ def explicit_cefr(level_literal: str) -> str:
     return match.group(0).upper()
 
 
-def parse_score(value: str) -> Decimal | None:
-    """Extract the first numeric score from a literal score string."""
-    match = SCORE_NUMBER.search(value or "")
-    if match is None:
-        return None
-    raw = match.group(0).replace(",", ".")
+def _score_token_value(raw: str) -> Decimal | None:
     try:
-        return Decimal(raw)
+        if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", raw):
+            return Decimal(raw.replace(",", "").replace(".", ""))
+        return Decimal(raw.replace(",", "."))
     except InvalidOperation:
         return None
+
+
+def parse_score(value: str) -> Decimal | None:
+    """Extract the certificate's overall score from a literal string.
+
+    A number following a total-style label ("Total", "Overall", ...) wins;
+    otherwise exactly one number token is required.
+    """
+    text = value or ""
+    tokens = list(SCORE_TOKEN.finditer(text))
+    if not tokens:
+        return None
+    label_ends = [match.end() for match in TOTAL_SCORE_LABEL_RE.finditer(text)]
+    if label_ends:
+        earliest_end = min(label_ends)
+        for match in tokens:
+            if match.start() >= earliest_end:
+                return _score_token_value(match.group(0))
+    if len(tokens) == 1:
+        return _score_token_value(tokens[0].group(0))
+    return None
+
+
+def score_ambiguous(value: str) -> bool:
+    """True when the literal holds several numbers and none resolves."""
+    text = value or ""
+    if parse_score(text) is not None:
+        return False
+    return len(list(SCORE_TOKEN.finditer(text))) > 1
 
 
 def rule_cefr(certificate: Certificate) -> str:
@@ -235,6 +273,8 @@ def rule_cefr(certificate: Certificate) -> str:
 
 
 def _numeric_date(year: int, month: int, day: int) -> date | None:
+    if year < 1950 or year > date.today().year + 1:
+        return None
     try:
         return date(year, month, day)
     except ValueError:
@@ -312,10 +352,11 @@ def parse_date_text(text: str) -> tuple[date | None, bool]:
     if iso is not None:
         return iso, False
     numeric, ambiguous = _parse_numeric_date(cleaned)
-    if ambiguous and numeric is not None:
-        return numeric, True
     if numeric is not None:
-        return numeric, False
+        return numeric, ambiguous
+    if NUMERIC_DATE.match(cleaned) is not None:
+        # Date-shaped but unparseable (bad day/month or implausible year).
+        return None, True
     named = _parse_named_month_date(cleaned)
     if named is not None:
         return named
@@ -353,7 +394,9 @@ def _looks_like_date(text: str) -> bool:
     (e.g. "SEPTEMBER 2020"). Filters out non-date noise like "Firma-123"."""
     if MONTH_NAME.search(text or ""):
         return True
-    return bool(re.search(r"\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}", text or ""))
+    return bool(
+        re.search(r"\d{1,2}[/\-.]\d{1,2}[/\-.](?:\d{2}|\d{4})", text or "")
+    )
 
 
 def _entity_ordered_date(token: str, certificate: Certificate) -> date | None:
@@ -572,6 +615,8 @@ def aggregate_reasons(certificate: Certificate) -> list[str]:
         missing.append("entity")
     if not certificate.level_literal.strip() and not certificate.score_literal.strip():
         missing.append("level_or_score")
+    if certificate.score_literal.strip() and score_ambiguous(certificate.score_literal):
+        reasons.append("ambiguous_score")
     if certificate.issue_date is None:
         missing.append("issue_date")
     if certificate.exam_id is not None and not certificate.equivalence:
@@ -629,14 +674,35 @@ def classify_certificate(
 
     with transaction.atomic():
         manual = set(certificate.manual_fields or [])
-        if "language" not in manual:
-            certificate.language = resolve_language(certificate.language_literal)
-        if "entity" not in manual:
-            certificate.entity = resolve_entity(certificate.entity_literal)
-        if "exam" not in manual:
-            certificate.exam = resolve_exam(
-                certificate.exam_literal, certificate.entity, certificate.language
-            )
+
+        def _resolve_fks() -> None:
+            if "language" not in manual:
+                certificate.language = resolve_language(certificate.language_literal)
+            if "entity" not in manual:
+                certificate.entity = resolve_entity(certificate.entity_literal)
+            if "exam" not in manual:
+                certificate.exam = resolve_exam(
+                    certificate.exam_literal, certificate.entity, certificate.language
+                )
+
+        _resolve_fks()
+
+        # Issuer-consistency check and its bounded re-extraction run BEFORE
+        # derived values are computed, so stored CEFR/equivalence/dates always
+        # correspond to the stored literals.
+        check = record_consistency(certificate)
+        if (check["entity_mismatch"] or check["exam_mismatch"]) and not check.get("rerun"):
+            try:
+                if rerun_with_resolved_profile(document, certificate):
+                    certificate.refresh_from_db()
+                    _resolve_fks()
+                    check = record_consistency(certificate)
+            except Exception as exc:  # noqa: BLE001 - rerun must not break classification
+                logger.info(
+                    "consistency_rerun_failed",
+                    extra={"outcome": "skipped", "error": str(exc)[:200]},
+                )
+
         if "cefr_level" not in manual:
             apply_cefr(certificate)
         if "equivalence" not in manual:
@@ -647,7 +713,6 @@ def classify_certificate(
         certificate.format_cohort = cohort or ""
         _blend_format_confidence(certificate, format_score)
         reasons = aggregate_reasons(certificate) + date_reasons
-        check = record_consistency(certificate)
         if check["entity_mismatch"] or check["exam_mismatch"]:
             reasons.append("entity_mismatch")
         from documents.services.duplicates import find_duplicate_certificate
@@ -680,16 +745,6 @@ def classify_certificate(
         apply_manual_review_label(document, store=store)
         document.refresh_from_db()
     sync_classification_tags(document, store=store)
-
-    check = (certificate.pre_detection or {}).get("consistency") or {}
-    if (check.get("entity_mismatch") or check.get("exam_mismatch")) and not check.get("rerun"):
-        try:
-            rerun_with_resolved_profile(document, certificate)
-        except Exception as exc:  # noqa: BLE001 - rerun must not break classification
-            logger.info(
-                "consistency_rerun_failed",
-                extra={"outcome": "skipped", "error": str(exc)[:200]},
-            )
 
     return ClassificationResult(
         document=document,

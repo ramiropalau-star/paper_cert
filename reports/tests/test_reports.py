@@ -562,3 +562,28 @@ def test_ready_job_artifact_is_immutable(client, monkeypatch, tmp_path):
     assert open(first_path, "rb").read() == first_bytes
     workbook = load_workbook(job2.artifact_path)
     assert "Changed Name" in [row[0] for row in _rows(workbook["Certificados"])[1:]]
+
+
+def test_report_row_uses_stored_equivalence():
+    """Reports agree with the list: the stored equivalence is exported even
+    when the live catalog rule would give a different level."""
+    from catalog.models import Entity, Equivalence, Exam, Language
+    from documents.tests.factories import make_certificate, make_document
+    from reports.services import _row_values
+
+    language = Language.objects.get(code="eng")
+    entity = Entity.objects.create(name="Drift Board")
+    exam = Exam.objects.create(entity=entity, name="Drift Exam", language=language)
+    Equivalence.objects.create(exam=exam, accredited_level="C1", is_active=True)
+    document = make_document()
+    certificate = make_certificate(
+        document,
+        exam=exam,
+        exam_literal="Drift Exam",
+        equivalence="B2",
+    )
+
+    row = _row_values(certificate)
+
+    assert "B2" in row
+    assert "C1" not in row

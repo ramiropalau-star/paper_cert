@@ -128,18 +128,27 @@ classification. See `docs/review.md` for scoring details.
 - `page_count`: number of acquired pages.
 - `text_method`: `embedded`, `ocr`, `mixed`, or empty before acquisition.
 - `processing_state`: `received`, `stored`, `text_ready`, `extracted`,
-  `classified`, `pending_review`, `approved`, `rejected`, or `error`.
+  `pending_review`, `approved`, `rejected`, or `error`. (The former
+  `classified` state was retired; rows in it were migrated to
+  `pending_review`.)
 - `error_reason`: operator-readable failure detail.
 - `review_reasons`: JSON list of text/processing review reason codes.
 - `uploaded_by`: user who uploaded the file, if known.
 - `processed_at`: when the pipeline finished processing the document.
+- `enqueued_at`, `stage_started_at`, `stage_lease_until`: pipeline
+  scheduling bookkeeping. `enqueued_at` records when the document entered
+  the recovery queue; `stage_started_at`/`stage_lease_until` track the
+  currently running text/extraction stage lease.
 - `recovery_attempts`, `last_recovery_at`: stuck-work recovery bookkeeping.
+- `stale_extraction` (flagged via `error_reason` marker): the stored
+  extraction is out of date relative to a newer prompt or a rejected
+  pipeline outcome; re-extraction is offered instead of normal review.
 - `created_at`, `updated_at`.
 
 State progression:
 
 ```text
-received -> stored -> text_ready -> extracted -> classified
+received -> stored -> text_ready -> extracted
         -> pending_review -> approved | rejected
 error is reachable from any processing step
 ```
@@ -181,6 +190,9 @@ One certificate row per document, enforced by a `OneToOneField`.
 - `multiple_certificates_suspected`.
 - `review_status`: `pending`, `approved`, `rejected`, `validated`.
 - `review_reasons`: JSON list of reason codes.
+- `identity_code_key`, `identity_name_key`: compacted (lowercase,
+  accent-stripped, alphanumeric-only) certificate code and student-name
+  fragments used for duplicate matching; indexed and backfilled.
 - `manual_fields`: JSON list of field names a human edited during review;
   those fields are frozen against automatic re-extraction until released.
 - `prompt_version`.
@@ -200,7 +212,7 @@ One certificate row per document, enforced by a `OneToOneField`.
 
 - `certificate`: parent certificate.
 - `event_type`: `edit`, `validate`, `approve`, `reject`, `reprocess`,
-  `learn`.
+  `recompute`, `learn`.
 - `actor`: user, nullable if deleted.
 - `reason`: rejection or operational reason.
 - `before`, `after`: JSON snapshots of affected fields. Learning runs are

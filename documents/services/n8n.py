@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 import httpx
 from django.conf import settings
+from django.utils import timezone
 
 from documents.models import Document
 from reports.models import ReportJob
@@ -74,7 +75,11 @@ def notify_processing(document: Document) -> TriggerResult:
         return TriggerResult(delivered=False, error="no webhook url configured")
     timeout = float(settings.APP.get("n8n_webhook_timeout_seconds") or 10.0)
     result = _post(url, {"document_id": document.pk}, timeout)
-    if not result.delivered:
+    if result.delivered:
+        enqueued_at = timezone.now()
+        Document.objects.filter(pk=document.pk).update(enqueued_at=enqueued_at)
+        document.enqueued_at = enqueued_at
+    else:
         _log_failure(
             "n8n_processing_trigger_failed",
             {"document_id": document.pk},

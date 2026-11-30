@@ -31,7 +31,6 @@ STATE_FILTERS = {
         Document.ProcessingState.STORED.value,
         Document.ProcessingState.TEXT_READY.value,
         Document.ProcessingState.EXTRACTED.value,
-        Document.ProcessingState.CLASSIFIED.value,
     ],
 }
 

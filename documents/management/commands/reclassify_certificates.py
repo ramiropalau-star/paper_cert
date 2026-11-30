@@ -8,8 +8,6 @@ Manual field freezes (``manual_fields``) are respected by the services.
 from django.core.management.base import BaseCommand
 
 from documents.models import Document
-from documents.services.classification import classify_certificate
-from documents.services.extraction import extract_certificate
 from documents.services.reclassification import reclassify_document
 
 
@@ -44,26 +42,28 @@ class Command(BaseCommand):
         for document in queryset:
             certificate = document.certificate
             if options["reextract"]:
-                document.processing_state = Document.ProcessingState.TEXT_READY
-                document.save(update_fields=["processing_state", "updated_at"])
-                extracted = extract_certificate(document)
-                if extracted.error:
+                from documents.services.reextraction import reextract_document
+
+                outcome = reextract_document(document, actor=None)
+                if not outcome.ok:
                     self.stderr.write(
                         f"doc {document.pk} {document.original_filename}: "
-                        f"extraction failed: {extracted.error}"
+                        f"re-extract failed: {outcome.error}"
                     )
                     continue
-                result = classify_certificate(document)
+                certificate.refresh_from_db()
+                document.refresh_from_db()
             else:
-                result = reclassify_document(document)
+                reclassify_document(document)
             certificate.refresh_from_db()
             processed += 1
+            reasons = certificate.review_reasons or ()
             self.stdout.write(
                 f"doc {document.pk} {document.original_filename}: "
                 f"lang={certificate.language_id} entity={certificate.entity_id} "
                 f"exam={certificate.exam_id} cefr={certificate.cefr_level} "
                 f"equiv={certificate.equivalence or '-'} "
-                f"reasons={','.join(result.review_reasons) or '-'}"
+                f"reasons={','.join(reasons) or '-'}"
             )
 
         self.stdout.write(self.style.SUCCESS(f"Reclassified {processed} documents."))

@@ -147,3 +147,93 @@ def test_refresh_duplicate_flag_clears_when_identity_changes():
     second.refresh_from_db()
     assert second.duplicate_of_id is None
     assert DUPLICATE_REASON not in (second.review_reasons or [])
+
+
+def test_find_duplicate_bounded_queries(django_assert_max_num_queries):
+    """Code-path lookup uses the indexed key: constant queries, not O(n)."""
+    target = make_certificate(
+        make_document(fingerprint="9" * 64), certificate_code="BOUND-1"
+    )
+    # Many same-entity certificates must not inflate the query count.
+    for index in range(25):
+        make_certificate(
+            make_document(fingerprint=f"{index:064x}"[-64:]),
+            certificate_code=f"OTHER-{index}",
+        )
+    cert = make_certificate(
+        make_document(fingerprint="8" * 64), certificate_code="BOUND-1"
+    )
+    cert.refresh_from_db()
+    with django_assert_max_num_queries(8):
+        other = find_duplicate_certificate(cert)
+    assert other is not None and other.pk == target.pk
+
+
+def test_recompute_duplicate_flags_both_sides_pending():
+    from documents.services.duplicates import recompute_duplicate_flags
+
+    first = make_certificate(
+        make_document(fingerprint="6" * 64), certificate_code="PAIR-1"
+    )
+    second = make_certificate(
+        make_document(fingerprint="7" * 64), certificate_code="PAIR-1"
+    )
+    recompute_duplicate_flags(second)
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert second.duplicate_of_id == first.pk
+    assert "possible_duplicate" in (first.review_reasons or [])
+    assert "possible_duplicate" in (second.review_reasons or [])
+
+
+def test_rejecting_original_clears_pointer_and_reason():
+    from django.contrib.auth.models import User
+
+    from documents.services.duplicates import recompute_duplicate_flags
+    from documents.services.review import reject_certificate
+
+    actor = User.objects.create_user("dup-rej")
+    original = make_certificate(
+        make_document(fingerprint="4" * 64), certificate_code="REJ-1"
+    )
+    copy = make_certificate(
+        make_document(fingerprint="5" * 64), certificate_code="REJ-1"
+    )
+    recompute_duplicate_flags(copy)
+    copy.refresh_from_db()
+    assert copy.duplicate_of_id == original.pk
+
+    outcome = reject_certificate(original, actor, "not a real cert")
+    assert outcome.ok
+    recompute_duplicate_flags(original)
+
+    copy.refresh_from_db()
+    original.refresh_from_db()
+    assert copy.duplicate_of_id is None
+    assert "possible_duplicate" not in (copy.review_reasons or [])
+    assert "possible_duplicate" not in (original.review_reasons or [])
+
+
+def test_editing_code_to_nonmatching_clears_both():
+    from documents.services.duplicates import recompute_duplicate_flags
+
+    first = make_certificate(
+        make_document(fingerprint="2" * 64), certificate_code="EDIT-1"
+    )
+    second = make_certificate(
+        make_document(fingerprint="3" * 64), certificate_code="EDIT-1"
+    )
+    recompute_duplicate_flags(second)
+    first.refresh_from_db()
+    assert "possible_duplicate" in (first.review_reasons or [])
+
+    first.certificate_code = "EDIT-OTHER"
+    first.save()
+    recompute_duplicate_flags(first)
+
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert first.duplicate_of_id is None
+    assert second.duplicate_of_id is None
+    assert "possible_duplicate" not in (first.review_reasons or [])
+    assert "possible_duplicate" not in (second.review_reasons or [])

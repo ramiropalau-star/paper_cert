@@ -58,6 +58,15 @@ App-side `.env` keys:
   persisted state; fix the cause (Ollama down, bad scan) and either replay
   the n8n execution or use **Reprocesar** in the review UI, which resets the
   document to `stored` and re-triggers the webhook.
+
+Delivery bookkeeping: a successful processing trigger stamps
+`Document.enqueued_at`, and each internal stage call (`acquire_text`,
+`extract`, `classify`) claims a short lease
+(`APP_PIPELINE_STAGE_LEASE_SECONDS`, default `900`) via `stage_started_at` /
+`stage_lease_until`. A duplicate execution arriving while the lease is live
+gets `{"skipped": true, "reason": "in_progress"}` instead of repeating work.
+Recovery treats a delivered-but-unstarted document as still queued for up to
+`APP_RECOVERY_MAX_QUEUE_WAIT_SECONDS` (default `21600`) before requeueing it.
 - Report jobs: a failed or unfinished job can be re-run by calling the run
   endpoint again; `ready` jobs are never regenerated.
 - To re-trigger processing manually:

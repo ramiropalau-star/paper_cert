@@ -186,3 +186,24 @@ def test_trigger_failure_log_excludes_token(monkeypatch, settings, caplog):
     assert result.status_code == 401
     assert token not in caplog.text
     assert token not in result.error
+
+
+@respx.mock
+def test_delivered_trigger_sets_enqueued_at():
+    respx.post(PROCESSING_URL).mock(return_value=httpx.Response(200, json={"ok": True}))
+    document = make_document()
+    assert document.enqueued_at is None
+    result = notify_processing(document)
+    assert result.delivered
+    document.refresh_from_db()
+    assert document.enqueued_at is not None
+
+
+@respx.mock
+def test_failed_trigger_does_not_set_enqueued_at():
+    respx.post(PROCESSING_URL).mock(return_value=httpx.Response(503))
+    document = make_document()
+    result = notify_processing(document)
+    assert not result.delivered
+    document.refresh_from_db()
+    assert document.enqueued_at is None

@@ -23,6 +23,8 @@ def test_app_settings_defaults():
     assert app["recovery_interval_seconds"] == 60.0
     assert app["recovery_stale_seconds"] == 1800.0
     assert app["recovery_max_attempts"] == 3
+    assert app["recovery_max_queue_wait_seconds"] == 21600.0
+    assert app["pipeline_stage_lease_seconds"] == 900.0
 
 
 def test_app_settings_read_environment_overrides():
@@ -40,6 +42,8 @@ def test_app_settings_read_environment_overrides():
             "APP_PAPERLESS_RETRIES": "4",
             "APP_RECOVERY_MAX_ATTEMPTS": "5",
             "APP_RECOVERY_INTERVAL_SECONDS": "0",
+            "APP_RECOVERY_MAX_QUEUE_WAIT_SECONDS": "3600",
+            "APP_PIPELINE_STAGE_LEASE_SECONDS": "60",
         }
     )
     assert app["upload_max_bytes"] == 1024
@@ -54,6 +58,8 @@ def test_app_settings_read_environment_overrides():
     assert app["paperless_retries"] == 4
     assert app["recovery_max_attempts"] == 5
     assert app["recovery_interval_seconds"] == 0.0
+    assert app["recovery_max_queue_wait_seconds"] == 3600.0
+    assert app["pipeline_stage_lease_seconds"] == 60.0
 
 
 def test_env_bool_accepts_common_truthy_values():

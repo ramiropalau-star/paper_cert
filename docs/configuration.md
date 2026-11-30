@@ -157,6 +157,8 @@ See `docs/operations.md`.
 | `APP_RECOVERY_INTERVAL_SECONDS` | `60` | Watcher recovery loop interval (`0` disables). |
 | `APP_RECOVERY_STALE_SECONDS` | `1800` | Age before an item counts as stuck. |
 | `APP_RECOVERY_MAX_ATTEMPTS` | `3` | Attempts before `recovery_attempts_exhausted`. |
+| `APP_RECOVERY_MAX_QUEUE_WAIT_SECONDS` | `21600` | Grace period for delivered-but-unstarted documents before recovery requeues them. |
+| `APP_PIPELINE_STAGE_LEASE_SECONDS` | `900` | Per-stage execution lease; duplicate stage calls return `in_progress` while it is live. |
 
 ## Network access
 

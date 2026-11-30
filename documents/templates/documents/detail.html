@@ -141,6 +141,12 @@
               — {{ certificate.duplicate_of.student_name|default:"sin nombre" }}.
               Verificá antes de aprobar.</p>
           {% endif %}
+          {% if duplicate_copies %}
+            <p class="warn">⚠ Posibles duplicados de este certificado:
+              {% for copy in duplicate_copies %}
+                <a href="{% url 'documents:detail' copy.document_id %}">{{ copy.document.original_filename }}</a>{% if not forloop.last %}, {% endif %}
+              {% endfor %}.</p>
+          {% endif %}
           {% if learning %}
             <div class="panel">
               <h3>Aprendizaje de catálogo</h3>
@@ -169,6 +175,7 @@
 
           <form method="post" action="{% url 'documents:edit' document.pk %}" id="cert-form">
             {% csrf_token %}
+            {{ form.version }}
             <table class="data-table review-fields{% if editing %} is-editing{% endif %}" id="datos">
               <tbody>
                 <tr id="f-student">
@@ -501,7 +508,7 @@
   <script>
     (function () {
       var initialState = "{{ document.processing_state }}";
-      var transient = ["received", "stored", "text_ready", "extracted", "classified"];
+      var transient = ["received", "stored", "text_ready", "extracted"];
       if (transient.indexOf(initialState) === -1) return;
       var url = "{% url 'documents:status' document.pk %}";
       var timer = setInterval(function () {

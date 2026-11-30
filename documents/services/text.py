@@ -47,7 +47,6 @@ TEXT_REASON_CODES = {
 
 SKIPPED_STATES = {
     Document.ProcessingState.EXTRACTED.value,
-    Document.ProcessingState.CLASSIFIED.value,
     Document.ProcessingState.APPROVED.value,
     Document.ProcessingState.REJECTED.value,
 }
@@ -61,6 +60,7 @@ class TextAcquisitionResult:
     review_reasons: tuple[str, ...]
     error: str = ""
     skipped: bool = False
+    refused: bool = False
 
 
 def usable_char_count(text: str) -> int:
@@ -221,11 +221,19 @@ def _fail(
 
 
 def _should_skip(document: Document) -> bool:
-    if document.processing_state in SKIPPED_STATES:
-        return True
     if document.processing_state == Document.ProcessingState.PENDING_REVIEW.value:
         return Certificate.objects.filter(document_id=document.pk).exists()
     return False
+
+
+def _refused(document: Document) -> TextAcquisitionResult:
+    return TextAcquisitionResult(
+        document=document,
+        page_count=document.page_count,
+        text_method=document.text_method,
+        review_reasons=tuple(document.review_reasons or ()),
+        refused=True,
+    )
 
 
 def _embedded_pages(texts: list[str], layouts: list[dict | None] | None = None) -> list[OcrPage]:
@@ -295,14 +303,20 @@ def acquire_text(
 ) -> TextAcquisitionResult:
     """Acquire text for a stored document, idempotently."""
 
-    if _should_skip(document):
-        return TextAcquisitionResult(
-            document=document,
-            page_count=document.page_count,
-            text_method=document.text_method,
-            review_reasons=tuple(document.review_reasons or ()),
-            skipped=True,
-        )
+    acquirable = {
+        Document.ProcessingState.STORED.value,
+        Document.ProcessingState.TEXT_READY.value,
+    }
+    if document.processing_state not in acquirable:
+        if _should_skip(document):
+            return TextAcquisitionResult(
+                document=document,
+                page_count=document.page_count,
+                text_method=document.text_method,
+                review_reasons=tuple(document.review_reasons or ()),
+                skipped=True,
+            )
+        return _refused(document)
 
     owns_store = store is None
     owns_ocr = ocr_client is None

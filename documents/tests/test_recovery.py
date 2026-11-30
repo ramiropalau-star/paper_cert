@@ -225,3 +225,56 @@ def test_recovery_logs_do_not_leak_content(caplog, no_trigger):
     output = "\n".join(record.getMessage() for record in caplog.records)
     assert "SECRET PAGE TEXT" not in output
     assert "recovery_document_requeued" in output
+
+
+def test_delivered_but_unstarted_document_is_queued_not_requeued(no_trigger):
+    """A document whose trigger was delivered but no stage has run yet is
+    still in the n8n queue: recovery must not requeue it or charge an attempt."""
+    document = make_document(Document.ProcessingState.STORED)
+    Document.objects.filter(pk=document.pk).update(
+        enqueued_at=timezone.now() - timedelta(minutes=5)
+    )
+    document.refresh_from_db()
+
+    report = recover_stuck()
+
+    assert report.queued_documents == 1
+    assert report.requeued_documents == 0
+    document.refresh_from_db()
+    assert document.recovery_attempts == 0
+    assert document.processing_state == Document.ProcessingState.STORED
+    assert no_trigger == []
+
+
+def test_queued_document_is_requeued_after_max_wait(no_trigger):
+    document = make_document(Document.ProcessingState.STORED)
+    Document.objects.filter(pk=document.pk).update(
+        enqueued_at=timezone.now() - timedelta(hours=7)
+    )
+    document.refresh_from_db()
+
+    report = recover_stuck()
+
+    assert report.queued_documents == 0
+    assert report.requeued_documents == 1
+    document.refresh_from_db()
+    assert document.recovery_attempts == 1
+    assert no_trigger == [document.pk]
+
+
+def test_stage_started_document_uses_normal_recovery(no_trigger):
+    """Once a stage has run after enqueue, the queue grace no longer applies."""
+    document = make_document(Document.ProcessingState.STORED)
+    enqueued = timezone.now() - timedelta(hours=1)
+    Document.objects.filter(pk=document.pk).update(
+        enqueued_at=enqueued,
+        stage_started_at=enqueued + timedelta(minutes=1),
+    )
+    document.refresh_from_db()
+
+    report = recover_stuck()
+
+    assert report.queued_documents == 0
+    assert report.requeued_documents == 1
+    document.refresh_from_db()
+    assert document.recovery_attempts == 1

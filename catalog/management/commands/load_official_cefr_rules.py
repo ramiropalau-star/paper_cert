@@ -22,10 +22,16 @@ class Command(BaseCommand):
             action="store_true",
             help="Re-evaluate CEFR levels for existing certificates using the loaded rules.",
         )
+        parser.add_argument(
+            "--include-approved",
+            action="store_true",
+            help="With --reclassify, also recompute approved certificates (audited).",
+        )
 
     def handle(self, *args, **options):
         dry_run = options["dry_run"]
         reclassify = options["reclassify"]
+        include_approved = options["include_approved"]
 
         created_count = 0
         updated_count = 0
@@ -82,14 +88,22 @@ class Command(BaseCommand):
 
         if reclassify:
             from documents.models import Certificate
-            from documents.services.classification import apply_cefr
+            from documents.services.derived import recompute_derived
 
             updated_certs = 0
-            for cert in Certificate.objects.select_related("exam").exclude(cefr_source=Certificate.CefrSource.MANUAL):
+            for cert in Certificate.objects.select_related("exam", "document").exclude(
+                cefr_source=Certificate.CefrSource.MANUAL
+            ):
                 old_cefr = cert.cefr_level
-                apply_cefr(cert)
+                outcome = recompute_derived(
+                    cert,
+                    cause="catalog:official_cefr_rules",
+                    include_approved=include_approved,
+                )
+                if not outcome.ok:
+                    continue
+                cert.refresh_from_db()
                 if cert.cefr_level != old_cefr:
-                    cert.save(update_fields=["cefr_level", "cefr_source", "updated_at"])
                     updated_certs += 1
                     self.stdout.write(
                         f"Updated Cert #{cert.pk} ({cert.student_name}): {old_cefr or '—'} -> {cert.cefr_level} ({cert.cefr_source})"

@@ -54,7 +54,6 @@ EXTRACTION_REASON_CODES = {
 
 SKIPPED_STATES = {
     Document.ProcessingState.EXTRACTED.value,
-    Document.ProcessingState.CLASSIFIED.value,
     Document.ProcessingState.PENDING_REVIEW.value,
     Document.ProcessingState.APPROVED.value,
     Document.ProcessingState.REJECTED.value,
@@ -389,6 +388,9 @@ def _save(
     )
 
 
+_STALE_EXTRACTION_CODES = {"missing_text", "input_too_large", "invalid_extraction"}
+
+
 def _fail(
     document: Document,
     *,
@@ -398,7 +400,20 @@ def _fail(
     state: str = Document.ProcessingState.ERROR.value,
     reasons: list[str] | None = None,
 ) -> ExtractionResult:
-    result_reasons = reasons if reasons is not None else [code]
+    result_reasons = list(reasons if reasons is not None else [code])
+    certificate = getattr(document, "certificate", None)
+    if code in _STALE_EXTRACTION_CODES and certificate is not None:
+        # Keep the previous extraction but mark it stale so reviewers know a
+        # fresh pipeline run is needed; classification owns the code and
+        # clears it on the next successful pass.
+        if "stale_extraction" not in result_reasons:
+            result_reasons.append("stale_extraction")
+        from documents.services.review_reasons import merge_review_reasons
+
+        certificate.review_reasons = merge_review_reasons(
+            certificate.review_reasons, ["stale_extraction"], {"stale_extraction"}
+        )
+        certificate.save(update_fields=["review_reasons", "updated_at"])
     _save(document, state=state, reasons=result_reasons, error=message)
     apply_manual_review_label(document, store=store)
     return ExtractionResult(
@@ -463,6 +478,16 @@ def _persist_certificate(
         for attribute in manual:
             if attribute in defaults:
                 defaults[attribute] = getattr(existing, attribute)
+        # Keep the raw extraction confidence so format blending in
+        # classification stays idempotent across re-extractions.
+        from documents.services.classification import EXTRACTION_CONFIDENCE_KEY
+
+        raw_confidence = (existing.field_confidence or {}).get(EXTRACTION_CONFIDENCE_KEY)
+        if raw_confidence is not None:
+            defaults["field_confidence"] = {
+                **defaults["field_confidence"],
+                EXTRACTION_CONFIDENCE_KEY: raw_confidence,
+            }
     defaults["unverified_fields"] = sorted(set(unverified_fields or ()) - manual)
 
     certificate, _created = Certificate.objects.update_or_create(
@@ -1188,6 +1213,10 @@ def extract_certificate(
             from documents.services.pre_detection import detect_with_fallback
 
             pre_detection, _ = detect_with_fallback(text, selected_llm)
+            pre_detection["extraction"] = {
+                "pipeline_version": float(settings.APP.get("pipeline_version", 0)),
+                "prompt_version": PROMPT_VERSION,
+            }
 
         certificate = getattr(document, "certificate", None)
         if certificate is not None and certificate.entity_id:
@@ -1289,6 +1318,22 @@ def extract_certificate(
             state = Document.ProcessingState.EXTRACTED.value
             if not payload.is_language_certificate:
                 state = Document.ProcessingState.PENDING_REVIEW.value
+                # Non-certificate payloads skip classification, so refresh the
+                # stored derived values here before entering review.
+                try:
+                    from documents.services.derived import recompute_derived
+
+                    recompute_derived(
+                        certificate, cause="extraction", record_event=False
+                    )
+                except Exception as exc:  # noqa: BLE001 - never block extraction
+                    logger.info(
+                        "derived_recompute_failed",
+                        extra={
+                            "document_id": document.pk,
+                            "error": str(exc)[:200],
+                        },
+                    )
             _save(document, state=state, reasons=reasons, error="")
 
         if state == Document.ProcessingState.PENDING_REVIEW.value:

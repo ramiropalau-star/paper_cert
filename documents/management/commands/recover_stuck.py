@@ -72,7 +72,8 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Recovered: {report.requeued_documents} document(s) requeued, "
+                f"Recovered: {report.queued_documents} document(s) still queued, "
+                f"{report.requeued_documents} requeued, "
                 f"{report.failed_documents} failed, "
                 f"{report.retried_reports} report job(s) retried, "
                 f"{report.failed_reports} failed."

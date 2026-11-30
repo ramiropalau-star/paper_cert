@@ -311,7 +311,8 @@ def test_downloads_original_when_data_is_not_supplied():
 
 def test_missing_original_is_an_error():
     document = make_document(
-        paperless_document_id="", processing_state=Document.ProcessingState.RECEIVED
+        paperless_document_id="",
+        processing_state=Document.ProcessingState.STORED,
     )
 
     result = acquire_text(document)
@@ -358,7 +359,7 @@ def test_internal_endpoint_requires_token(settings, monkeypatch):
     assert response.status_code == 401
 
 
-def test_terminal_document_is_not_reprocessed(monkeypatch, settings):
+def test_terminal_document_is_refused(monkeypatch, settings):
     monkeypatch.setitem(settings.APP, "internal_api_token", "secret")
     document = make_document(processing_state=Document.ProcessingState.APPROVED)
 
@@ -367,8 +368,66 @@ def test_terminal_document_is_not_reprocessed(monkeypatch, settings):
         HTTP_X_INTERNAL_TOKEN="secret",
     )
 
-    assert response.status_code == 200
-    assert response.json()["skipped"] is True
+    assert response.status_code == 409
+    assert response.json()["refused"] is True
+    assert response.json()["skipped"] is False
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        Document.ProcessingState.RECEIVED,
+        Document.ProcessingState.ERROR,
+        Document.ProcessingState.PENDING_REVIEW,
+        Document.ProcessingState.EXTRACTED,
+        Document.ProcessingState.REJECTED,
+    ],
+)
+def test_non_acquirable_states_are_refused_without_changes(state):
+    document = make_document(processing_state=state, review_reasons=["prior"])
+    before = (document.processing_state, document.review_reasons, document.page_count)
+
+    result = acquire_text(document, data=text_pdf_bytes([LONG_TEXT]))
+
+    assert result.refused is True
+    assert result.skipped is False
+    document.refresh_from_db()
+    assert (document.processing_state, document.review_reasons, document.page_count) == before
+    assert DocumentPage.objects.filter(document=document).count() == 0
+
+
+def test_pending_review_with_certificate_is_skipped_not_refused():
+    from documents.models import Certificate
+
+    document = make_document(processing_state=Document.ProcessingState.PENDING_REVIEW)
+    Certificate.objects.create(document=document, review_status="pending")
+
+    result = acquire_text(document, data=text_pdf_bytes([LONG_TEXT]))
+
+    assert result.skipped is True
+    assert result.refused is False
+
+
+def test_pending_review_without_certificate_is_refused():
+    document = make_document(processing_state=Document.ProcessingState.PENDING_REVIEW)
+
+    result = acquire_text(document, data=text_pdf_bytes([LONG_TEXT]))
+
+    assert result.refused is True
+
+
+def test_acquire_text_refused_returns_409(settings, monkeypatch):
+    monkeypatch.setitem(settings.APP, "internal_api_token", "secret")
+    document = make_document(processing_state=Document.ProcessingState.RECEIVED)
+
+    response = Client().post(
+        reverse("internal-document-text", args=[document.pk]),
+        HTTP_X_INTERNAL_TOKEN="secret",
+    )
+
+    assert response.status_code == 409
+    assert response.json()["refused"] is True
+    assert response.json()["state"] == Document.ProcessingState.RECEIVED
 
 
 def test_embedded_pdf_stores_page_layout():

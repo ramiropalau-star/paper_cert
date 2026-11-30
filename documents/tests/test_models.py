@@ -75,6 +75,28 @@ def test_document_npa_parsed_from_filename():
     )
 
 
+def test_identity_key_backfill_migration():
+    from importlib import import_module
+
+    from django.apps import apps
+
+    module = import_module("documents.migrations.0022_backfill_certificate_identity_keys")
+    certificate = Certificate.objects.create(
+        document=make_document(fingerprint="d" * 64),
+        certificate_code="ABC-123",
+        student_name="Ana  García-López",
+    )
+    certificate.identity_code_key = ""
+    certificate.identity_name_key = ""
+    certificate.save(update_fields=["identity_code_key", "identity_name_key"])
+
+    module.backfill_identity_keys(apps, None)
+
+    certificate.refresh_from_db()
+    assert certificate.identity_code_key == "abc123"
+    assert certificate.identity_name_key == "anagarcíalópez"
+
+
 def test_review_event_stores_payload_and_is_chronological():
     certificate = Certificate.objects.create(document=make_document())
     first = ReviewEvent.objects.create(

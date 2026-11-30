@@ -47,6 +47,23 @@ class CertificateEditForm(forms.Form):
     )
     entity = forms.ModelChoiceField(queryset=Entity.objects.filter(is_active=True), required=False)
     exam = forms.ModelChoiceField(queryset=Exam.objects.filter(is_active=True), required=False)
+    version = forms.CharField(widget=forms.HiddenInput, required=False)
+
+    def __init__(self, *args, certificate=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Keep the certificate's current catalog entry selectable even when it
+        # was deactivated after classification.
+        if certificate is not None:
+            for name, model in (
+                ("language", Language),
+                ("entity", Entity),
+                ("exam", Exam),
+            ):
+                current_id = getattr(certificate, f"{name}_id", None)
+                queryset = model.objects.filter(is_active=True)
+                if current_id:
+                    queryset = queryset | model.objects.filter(pk=current_id)
+                self.fields[name].queryset = queryset.distinct()
 
     def clean_cefr_level(self):
         return self.cleaned_data["cefr_level"] or ""

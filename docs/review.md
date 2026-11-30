@@ -133,6 +133,19 @@ selections (language, entity, exam), CEFR level, all four dates, and the
 certificate code. Dates are validated as `YYYY-MM-DD`. Manual CEFR edits set
 `cefr_source = manual`.
 
+Approved and rejected certificates are finalized: edits on them are refused
+with a reprocess-required message. The form carries a hidden `version`
+token (the certificate's `updated_at` timestamp); if the certificate changed
+while the page was open the save is refused with "El certificado cambió
+mientras lo editabas; recargá la página." so a stale displayed value can
+never be applied.
+
+After the edited fields are saved, derived values (CEFR, equivalence, dates,
+review reasons, duplicate flag, veracity) are recomputed in the same
+transaction via `recompute_derived`; fields frozen in `manual_fields` keep
+their values. The `edit` history event's `after` payload includes a
+`recomputed` map of the derived values that changed.
+
 Each change writes a `ReviewEvent` of type `edit` capturing the actor,
 timestamp, and before/after values for every changed field.
 
@@ -156,11 +169,33 @@ again.
   document to `approved`, records an `approve` event, and removes the
   `Otros` Paperless label.
 - **Reject** requires a non-empty reason. It sets `review_status =
-  rejected`, moves the document to `rejected`, and records a `reject` event
-  with the reason.
+  rejected`, moves the document to `rejected`, records a `reject` event
+  with the reason, and recomputes the `possible_duplicate` flag (a rejected
+  certificate no longer participates in duplicate matching).
 
 Viewers can read everything but cannot edit, approve, reject, or reprocess
 (HTTP 403).
+
+### Concurrent decisions and lock order
+
+Approve, reject, and validate all take row locks before reading state:
+first the `Document` row, then the `Certificate` row
+(`select_for_update`, always in that order — never lock a certificate
+while acquiring a document lock). Two simultaneous decisions on the same
+certificate cannot interleave: the loser is revalidated against the stored
+state after the winner commits.
+
+A rejected certificate is finalized: approve, validate, and edit requests
+on it are refused with messages like "Certificate is already rejected; a
+reprocess is required before further review" / "Cannot edit rejected
+certificate" / "Cannot validate rejected certificate". The document-level
+`processing_state` stays `rejected` until an explicit reprocess, which
+returns the certificate to `pending` and the document to `stored`.
+
+Edits submitted with a stale page (`version` token mismatch) are rejected
+with a "certificate changed while you were editing" message; the
+`_run_learning` step re-reads the certificate after the decision commits
+and skips learning if it is no longer `approved`/`validated`.
 
 ### Duplicate warning
 

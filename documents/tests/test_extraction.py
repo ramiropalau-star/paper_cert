@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 import httpx
 import pytest
@@ -938,3 +939,123 @@ def test_student_name_keeps_two_word_remainder():
 
     certificate = Certificate.objects.get(document=document)
     assert certificate.student_name == "Doña María"
+
+
+# --- stale extraction + non-certificate recompute ---
+
+
+def test_non_certificate_reextract_recomputes_derived():
+    """Re-extracting a classified cert as non-certificate refreshes derived
+    values (exam/CEFR/equivalence/dates/duplicate) from the new payload."""
+    document = make_document(processing_state=Document.ProcessingState.PENDING_REVIEW)
+    add_page(document, text=PAGE_TEXT)
+    old = Certificate.objects.create(
+        document=document,
+        student_name="Old Name",
+        entity_literal="Cambridge English",
+        exam_literal="B2 First",
+        level_literal="C2",
+        score_literal="200",
+        issue_date="2020-01-01",
+        certificate_code="OLD-1",
+        cefr_level="C2",
+        equivalence="C1",
+        review_status=Certificate.ReviewStatus.PENDING,
+    )
+    payload = payload_dict(
+        is_language_certificate=False,
+        student_name=field("Not A Certificate"),
+        language=field("English"),
+        entity=field("Unknown Board"),
+        exam=field("Unlisted Exam"),
+        level=field("A1"),
+        score=field(None),
+        certificate_code=field(None),
+        dates=[
+            {
+                "text": "3 March 2021",
+                "role": "issue",
+                "page": 1,
+                "quote": "issued 12 May 2024",
+            }
+        ],
+    )
+    # Mirror reextract_document: pages are re-acquired and the document is
+    # sent back through the pipeline from TEXT_READY.
+    DocumentPage.objects.filter(document=document).delete()
+    document.processing_state = Document.ProcessingState.TEXT_READY
+    document.save(update_fields=["processing_state"])
+    add_page(document, text=PAGE_TEXT)
+
+    llm = FakeLlm([json.dumps(payload)])
+    result = extract_certificate(document, llm=llm, store=FakeStore())
+    assert not result.error
+    document.refresh_from_db()
+    assert document.processing_state == Document.ProcessingState.PENDING_REVIEW
+    old.refresh_from_db()
+    assert old.cefr_level == "A1"
+    assert old.equivalence == ""
+    assert old.exam_id is None
+    assert old.issue_date == date(2021, 3, 3)
+    assert old.duplicate_of_id is None
+
+
+def test_missing_text_marks_existing_certificate_stale():
+    document = make_document(processing_state=Document.ProcessingState.TEXT_READY)
+    certificate = Certificate.objects.create(
+        document=document,
+        student_name="Kept Name",
+        review_status=Certificate.ReviewStatus.PENDING,
+    )
+    result = extract_certificate(document, llm=FakeLlm([]), store=FakeStore())
+    assert result.error
+    certificate.refresh_from_db()
+    document.refresh_from_db()
+    assert "stale_extraction" in (certificate.review_reasons or [])
+    assert "stale_extraction" in (document.review_reasons or [])
+
+
+def test_input_too_large_marks_stale():
+    document = make_document(processing_state=Document.ProcessingState.TEXT_READY)
+    add_page(document, text="x" * 5000)
+    certificate = Certificate.objects.create(
+        document=document,
+        student_name="Kept Name",
+        review_status=Certificate.ReviewStatus.PENDING,
+    )
+    with override_settings(APP={**settings.APP, "llm_max_input_chars": 100}):
+        result = extract_certificate(document, llm=FakeLlm([]), store=FakeStore())
+    assert result.error
+    certificate.refresh_from_db()
+    assert "stale_extraction" in (certificate.review_reasons or [])
+
+
+def test_invalid_extraction_marks_stale_and_success_clears():
+    document = make_document(processing_state=Document.ProcessingState.TEXT_READY)
+    add_page(document, text=PAGE_TEXT)
+    certificate = Certificate.objects.create(
+        document=document,
+        student_name="Kept Name",
+        review_status=Certificate.ReviewStatus.PENDING,
+    )
+    llm = FakeLlm(["garbage"] * 3)
+    result = extract_certificate(document, llm=llm, store=FakeStore())
+    assert result.error
+    certificate.refresh_from_db()
+    assert "stale_extraction" in (certificate.review_reasons or [])
+
+    # A later successful extract + classify clears the marker (classification
+    # owns the code).
+    document.processing_state = Document.ProcessingState.TEXT_READY
+    document.save(update_fields=["processing_state"])
+    ok_llm = FakeLlm([json.dumps(payload_dict())])
+    extract_certificate(document, llm=ok_llm, store=FakeStore())
+    from documents.services.classification import classify_certificate
+
+    document.refresh_from_db()
+    if document.processing_state == Document.ProcessingState.EXTRACTED:
+        classify_certificate(document)
+    certificate.refresh_from_db()
+    document.refresh_from_db()
+    assert "stale_extraction" not in (certificate.review_reasons or [])
+    assert "stale_extraction" not in (document.review_reasons or [])

@@ -210,3 +210,71 @@ def test_review_ui_flag_disables_new_elements(client):
         content = response.content.decode()
         assert "<h3>Veracidad</h3>" not in content
         assert "Veracidad 90%" not in content
+
+
+def test_detail_lists_reverse_duplicates(client):
+    """The original certificate page lists certificates pointing at it."""
+    from django.core.management import call_command
+
+    from catalog.models import Entity
+
+    call_command("seed_catalog", verbosity=0)
+    viewer = make_user("dup-viewer", ("viewer",))
+    client.force_login(viewer)
+
+    original_doc = make_document(fingerprint="a" * 64, original_filename="orig.pdf")
+    copy_doc = make_document(fingerprint="b" * 64, original_filename="copy.pdf")
+    entity = Entity.objects.get(name="Cambridge English")
+    original = make_certificate(
+        document=original_doc,
+        entity=entity,
+        entity_literal="Cambridge English",
+        certificate_code="DUP-9",
+    )
+    make_certificate(
+        document=copy_doc,
+        entity=entity,
+        entity_literal="Cambridge English",
+        certificate_code="DUP-9",
+        duplicate_of=original,
+    )
+
+    response = client.get(reverse("documents:detail", args=[original.pk]))
+    content = response.content.decode()
+    assert "Posibles duplicados de este certificado" in content
+    assert "copy.pdf" in content
+
+
+def test_list_shows_stored_equivalence_with_drift_hint(client):
+    """Approved certificate whose catalog rule changed keeps the stored level
+    and shows the drift marker + live-table hint (design D11)."""
+    from catalog.models import Entity, Equivalence, Exam, Language
+    from documents.models import Document
+
+    language, _ = Language.objects.get_or_create(
+        code="eng", defaults={"name": "English"}
+    )
+    entity = Entity.objects.create(name="Drift Board")
+    exam = Exam.objects.create(entity=entity, name="Drift Exam", language=language)
+    Equivalence.objects.create(
+        exam=exam, accredited_level="C1", is_active=True
+    )
+    document = make_document(
+        processing_state=Document.ProcessingState.PENDING_REVIEW
+    )
+    make_certificate(
+        document,
+        exam=exam,
+        exam_literal="Drift Exam",
+        equivalence="B2",
+        review_status="approved",
+    )
+    client.force_login(make_user("drift-viewer", ("viewer",)))
+
+    response = client.get(reverse("documents:list"))
+
+    assert response.status_code == 200
+    body = response.content.decode()
+    assert "drift" in body
+    assert "La tabla vigente daría C1" in body
+    assert "almacenado: B2" in body

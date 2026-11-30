@@ -50,7 +50,6 @@ class Document(models.Model):
         STORED = "stored", "Almacenado"
         TEXT_READY = "text_ready", "Texto listo"
         EXTRACTED = "extracted", "Extraído"
-        CLASSIFIED = "classified", "Clasificado"
         PENDING_REVIEW = "pending_review", "Pendiente de revisión"
         APPROVED = "approved", "Aprobado"
         REJECTED = "rejected", "Rechazado"
@@ -81,6 +80,9 @@ class Document(models.Model):
     review_reasons = models.JSONField(default=list, blank=True)
     recovery_attempts = models.PositiveIntegerField(default=0)
     last_recovery_at = models.DateTimeField(null=True, blank=True)
+    enqueued_at = models.DateTimeField(null=True, blank=True)
+    stage_started_at = models.DateTimeField(null=True, blank=True)
+    stage_lease_until = models.DateTimeField(null=True, blank=True)
     uploaded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         related_name="uploaded_documents",
@@ -249,6 +251,8 @@ class Certificate(models.Model):
     veracity_computed_at = models.DateTimeField(null=True, blank=True)
     # Field-level comparison against a verifier-returned source document.
     source_comparison = models.JSONField(default=dict, blank=True)
+    identity_code_key = models.CharField(max_length=200, default="", db_index=True)
+    identity_name_key = models.CharField(max_length=300, default="", db_index=True)
     # Semantic duplicate link: another live certificate with the same identity
     # (code match, or corroborated student/exam/date when no code exists).
     duplicate_of = models.ForeignKey(
@@ -263,6 +267,25 @@ class Certificate(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+    def save(self, *args, **kwargs):
+        from catalog.normalization import normalize_catalog_text
+
+        def _key(value: str) -> str:
+            return "".join(
+                ch for ch in normalize_catalog_text(value or "") if ch.isalnum()
+            )
+
+        self.identity_code_key = _key(self.certificate_code)
+        self.identity_name_key = _key(self.student_name)
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            kwargs["update_fields"] = list(
+                dict.fromkeys(
+                    [*update_fields, "identity_code_key", "identity_name_key"]
+                )
+            )
+        super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         return self.student_name or f"Certificate for {self.document_id}"
@@ -565,6 +588,7 @@ class ReviewEvent(models.Model):
         REEXTRACT = "reextract", "Re-extracción"
         LEARN = "learn", "Aprendizaje"
         VERIFY = "verify", "Verificación en origen"
+        RECOMPUTE = "recompute", "Recálculo"
 
     certificate = models.ForeignKey(Certificate, related_name="events", on_delete=models.CASCADE)
     event_type = models.CharField(max_length=20, choices=EventType.choices)

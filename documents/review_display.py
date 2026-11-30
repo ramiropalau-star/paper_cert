@@ -124,6 +124,14 @@ REVIEW_REASON_DETAILS = {
         "Discrepancia de nivel CEFR",
         "El nivel CEFR impreso en el certificado difiere del nivel resuelto por las reglas del examen; verificá cuál es el correcto.",
     ),
+    "ambiguous_score": (
+        "Puntuación ambigua",
+        "El texto de puntuación contiene varios números sin etiqueta; no se aplicó ninguna regla de CEFR ni equivalencia por bandas.",
+    ),
+    "stale_extraction": (
+        "Extracción desactualizada",
+        "La extracción almacenada es anterior a la versión actual del pipeline; re-extraé el documento para obtener valores actuales.",
+    ),
     "recovery_attempts_exhausted": (
         "Reintentos agotados",
         "El documento agotó los intentos automáticos de recuperación.",

@@ -1,15 +1,20 @@
 """Re-run catalog classification without re-extracting or calling the LLM."""
 
 from documents.models import Document
-from documents.services.classification import classify_certificate
+from documents.services.derived import recompute_derived
 
 
-def reclassify_document(document: Document):
-    """Reset ``document`` to ``extracted`` and re-run classification.
+def reclassify_document(document: Document, *, actor=None):
+    """Recompute derived values in place; the document never leaves review.
 
     Manual field freezes (``manual_fields``) are respected inside
-    ``classify_certificate``. Returns the ``ClassificationResult``.
+    ``recompute_derived``. Returns a ``ChangedDecision``.
     """
-    document.processing_state = Document.ProcessingState.EXTRACTED
-    document.save(update_fields=["processing_state", "updated_at"])
-    return classify_certificate(document)
+    certificate = getattr(document, "certificate", None)
+    if certificate is None:
+        from documents.services.derived import ChangedDecision
+
+        return ChangedDecision(ok=False, error="Document has no certificate")
+    return recompute_derived(
+        certificate, cause="reclassification", actor=actor, record_event=False
+    )

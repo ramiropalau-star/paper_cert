@@ -210,6 +210,7 @@
                 {% else %}
                   {{ certificate.equivalence|default:"—" }}
                 {% endif %}
+                {% if certificate.equivalence_drift %}<span class="unverified-badge" title="{{ certificate.equivalence_tip }}">drift</span>{% endif %}
               </td>
               <td>
                 {% if certificate.uv_assessment %}

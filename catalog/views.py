@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
@@ -48,14 +49,25 @@ def _safe_next(request) -> str:
     return nxt if nxt.startswith("/catalog/") else ""
 
 
-def _parse_decimal(value: str) -> Decimal | None:
+_DECIMAL_RE = re.compile(r"^\d{1,4}(?:[.,]\d{1,2})?$")
+
+
+def _parse_decimal(value: str) -> tuple[Decimal | None, str]:
+    """Parse a catalog score bound; returns ``(value, error)``.
+
+    Only plain decimals that fit the field's ``max_digits=6,
+    decimal_places=2`` are accepted — ``16O``, ``1e7``, ``-5`` and ``NaN``
+    are form errors, not silent ``None``.
+    """
     value = (value or "").strip()
     if not value:
-        return None
+        return None, ""
+    if not _DECIMAL_RE.match(value):
+        return None, f"Valor numérico no válido: {value}"
     try:
-        return Decimal(value.replace(",", "."))
+        return Decimal(value.replace(",", ".")), ""
     except InvalidOperation:
-        return None
+        return None, f"Valor numérico no válido: {value}"
 
 
 @login_required
@@ -97,12 +109,15 @@ def equivalence_table(request):
 def equivalence_update(request, pk: int):
     equivalence = get_object_or_404(Equivalence, pk=pk)
     level = request.POST.get("accredited_level", "")
-    score_min = _parse_decimal(request.POST.get("score_min", ""))
-    score_max = _parse_decimal(request.POST.get("score_max", ""))
+    score_min, min_error = _parse_decimal(request.POST.get("score_min", ""))
+    score_max, max_error = _parse_decimal(request.POST.get("score_max", ""))
     is_active = request.POST.get("is_active") == "on"
 
     if level not in CefrLevel.values:
         messages.error(request, "Nivel MCER no válido.")
+        return redirect(_safe_next(request) or reverse("catalog:equivalences"))
+    if min_error or max_error:
+        messages.error(request, min_error or max_error)
         return redirect(_safe_next(request) or reverse("catalog:equivalences"))
     if score_min is not None and score_max is not None and score_max < score_min:
         messages.error(request, "La banda mínima no puede ser mayor que la máxima.")
@@ -113,7 +128,14 @@ def equivalence_update(request, pk: int):
     equivalence.score_max = score_max
     equivalence.is_active = is_active
     equivalence.save()
-    messages.success(request, f"Equivalencia #{equivalence.pk} actualizada.")
+    counts = _propagate_exam(equivalence.exam_id, request.user)
+    messages.success(
+        request,
+        f"Equivalencia #{equivalence.pk} actualizada. "
+        f"Certificados actualizados: {counts['updated']}, "
+        f"sin cambios: {counts['unchanged']}, "
+        f"deriva en aprobados: {counts['finalized_drift']}.",
+    )
     return redirect(_safe_next(request) or reverse("catalog:equivalences"))
 
 
@@ -123,11 +145,14 @@ def equivalence_update(request, pk: int):
 def equivalence_add(request, exam_id: int):
     exam = get_object_or_404(Exam, pk=exam_id)
     level = request.POST.get("accredited_level", "")
-    score_min = _parse_decimal(request.POST.get("score_min", ""))
-    score_max = _parse_decimal(request.POST.get("score_max", ""))
+    score_min, min_error = _parse_decimal(request.POST.get("score_min", ""))
+    score_max, max_error = _parse_decimal(request.POST.get("score_max", ""))
 
     if level not in CefrLevel.values:
         messages.error(request, "Nivel MCER no válido.")
+        return redirect(_safe_next(request) or reverse("catalog:equivalences"))
+    if min_error or max_error:
+        messages.error(request, min_error or max_error)
         return redirect(_safe_next(request) or reverse("catalog:equivalences"))
     if score_min is not None and score_max is not None and score_max < score_min:
         messages.error(request, "La banda mínima no puede ser mayor que la máxima.")
@@ -140,7 +165,14 @@ def equivalence_add(request, exam_id: int):
         score_max=score_max,
         source=request.POST.get("source", "").strip() or "Manual",
     )
-    messages.success(request, f"Equivalencia añadida a {exam.name}.")
+    counts = _propagate_exam(exam.pk, request.user)
+    messages.success(
+        request,
+        f"Equivalencia añadida a {exam.name}. "
+        f"Certificados actualizados: {counts['updated']}, "
+        f"sin cambios: {counts['unchanged']}, "
+        f"deriva en aprobados: {counts['finalized_drift']}.",
+    )
     return redirect(_safe_next(request) or reverse("catalog:equivalences"))
 
 
@@ -178,8 +210,11 @@ def entity_create(request):
             if level not in CefrLevel.values:
                 errors.append(f"Nivel MCER no válido en una equivalencia: {level}")
                 continue
-            eq_min = _parse_decimal(raw_min)
-            eq_max = _parse_decimal(raw_max)
+            eq_min, min_error = _parse_decimal(raw_min)
+            eq_max, max_error = _parse_decimal(raw_max)
+            if min_error or max_error:
+                errors.append(min_error or max_error)
+                continue
             if eq_min is not None and eq_max is not None and eq_max < eq_min:
                 errors.append("Una equivalencia tiene banda mínima mayor que la máxima.")
                 continue
@@ -264,6 +299,20 @@ def entity_detail(request, pk: int):
     )
 
 
+def _propagate_exam(exam_id: int, actor) -> dict[str, int]:
+    """Recompute derived values for certificates of ``exam_id`` after a
+    catalog edit; returns the ``{updated, unchanged, finalized_drift}`` counts."""
+    from documents.services.derived import recompute_for_exam
+
+    return recompute_for_exam(exam_id, cause="catalog:equivalence", actor=actor)
+
+
+def _propagate_entity(entity_id: int, actor) -> dict[str, int]:
+    from documents.services.derived import recompute_for_entity
+
+    return recompute_for_entity(entity_id, cause="catalog:date_order", actor=actor)
+
+
 @login_required
 @role_required(ROLE_REVIEWER)
 @require_POST
@@ -273,6 +322,7 @@ def entity_update(request, pk: int):
     if date_order not in {"", *Entity.DateOrder.values}:
         messages.error(request, "Orden de fecha no válido.")
         return redirect(_safe_next(request) or _entity_detail_url(entity))
+    date_order_changed = date_order != entity.date_order
     entity.date_order = date_order
     entity.is_active = request.POST.get("is_active") == "on"
     portal_url = (request.POST.get("verification_portal_url") or "").strip()
@@ -292,7 +342,15 @@ def entity_update(request, pk: int):
             "updated_at",
         ]
     )
-    messages.success(request, f"Entidad '{entity.name}' actualizada.")
+    message = f"Entidad '{entity.name}' actualizada."
+    if date_order_changed:
+        counts = _propagate_entity(entity.pk, request.user)
+        message += (
+            f" Certificados actualizados: {counts['updated']}, "
+            f"sin cambios: {counts['unchanged']}, "
+            f"deriva en aprobados: {counts['finalized_drift']}."
+        )
+    messages.success(request, message)
     return redirect(_safe_next(request) or _entity_detail_url(entity))
 
 

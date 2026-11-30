@@ -108,6 +108,14 @@ def read_app_settings(environ: Mapping[str, str] | None = None) -> dict[str, obj
         ),
         "profile_context_max_chars": env_int(source, "APP_PROFILE_CONTEXT_MAX_CHARS", 4000),
         "extraction_fallback_model": source.get("APP_EXTRACTION_FALLBACK_MODEL", ""),
+        # Pipeline provenance version written into each extraction; recompute
+        # treats stored extractions at or above this as fresh enough to clear
+        # the stale_extraction marker.
+        "approved_pipeline_version": env_float(source, "APP_APPROVED_PIPELINE_VERSION", 1.0),
+        # Version stamped into each new extraction's provenance; bump when
+        # parsing/classification semantics change so stale extractions are
+        # detectable.
+        "pipeline_version": env_float(source, "APP_PIPELINE_VERSION", 2.0),
         "veracity_enabled": env_bool(source, "APP_VERACITY_ENABLED", True),
         "review_ui_enabled": env_bool(source, "APP_REVIEW_UI_ENABLED", True),
         "alias_corroboration_min": env_int(source, "APP_ALIAS_CORROBORATION_MIN", 2),
@@ -119,6 +127,12 @@ def read_app_settings(environ: Mapping[str, str] | None = None) -> dict[str, obj
         "recovery_interval_seconds": env_float(source, "APP_RECOVERY_INTERVAL_SECONDS", 60.0),
         "recovery_stale_seconds": env_float(source, "APP_RECOVERY_STALE_SECONDS", 1800.0),
         "recovery_max_attempts": env_int(source, "APP_RECOVERY_MAX_ATTEMPTS", 3),
+        "recovery_max_queue_wait_seconds": env_float(
+            source, "APP_RECOVERY_MAX_QUEUE_WAIT_SECONDS", 21600.0
+        ),
+        "pipeline_stage_lease_seconds": env_float(
+            source, "APP_PIPELINE_STAGE_LEASE_SECONDS", 900.0
+        ),
         "email_backend": source.get(
             "APP_EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend"
         ),

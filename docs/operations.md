@@ -102,6 +102,22 @@ smoke test. Options (environment variables):
 | `FORCE_ENV` | unset | `1` regenerates `.env` even if it exists. |
 | `DEPLOY_GPU` | `auto` | `auto`/`gpu`/`cpu` — see GPU deployment below. |
 
+#### Post-deploy derived-data repair
+
+After deploying the derived-data-consistency release, run the recompute dry-run
+on a copy of production data before the real pass:
+
+```bash
+docker compose exec app python manage.py recompute_derived --dry-run
+docker compose exec app python manage.py recompute_derived
+```
+
+Reference counts from the pre-release dry-run on a production copy (4 pending
+certificates): `2 updated` (`veracity_score`, `review_reasons`), `1 skipped`,
+`0` approved drift. Review the printed per-certificate changes for plausibility
+before running without `--dry-run`; approved certificates are only touched with
+`--include-approved` (each change writes a `recompute` review event).
+
 #### GPU deployment
 
 Ollama uses the CPU by default. With an NVIDIA GPU and the
@@ -281,6 +297,12 @@ longer than `APP_RECOVERY_STALE_SECONDS` (default `1800`) is recovered:
 
 - Documents in `stored`, `text_ready`, or `extracted` are requeued through the
   n8n pipeline; each attempt increments `recovery_attempts`.
+- A document whose trigger was delivered (`enqueued_at` set) but whose first
+  pipeline stage has not run yet is reported as *still queued* and is neither
+  requeued nor charged an attempt. Once `enqueued_at` is older than
+  `APP_RECOVERY_MAX_QUEUE_WAIT_SECONDS` (default `21600`, six hours), the
+  normal requeue path applies. `queued` counts appear in the `recover_stuck`
+  summary and the `recovery_run` log.
 - Documents in `received` are moved to `error` with
   `recovery_orphaned_received` because the staged upload no longer exists.
 - Report jobs in `queued`/`running` are retried locally via `run_report_job`;

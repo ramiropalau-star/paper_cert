@@ -225,3 +225,123 @@ def test_equivalence_table_search_matches_alias():
 
     assert response.status_code == 200
     assert b"Test Board" in response.content
+
+
+@pytest.mark.parametrize("bad", ["16O", "1e7", "-5", "NaN"])
+def test_equivalence_update_rejects_malformed_score(bad):
+    _entity, exam = make_entity_with_exam()
+    equivalence = Equivalence.objects.create(
+        exam=exam, accredited_level="B2", score_min=Decimal("10")
+    )
+    client = Client()
+    client.force_login(make_user("rev-bad", ("reviewer",)))
+
+    response = client.post(
+        reverse("catalog:equivalence_update", args=[equivalence.pk]),
+        {"accredited_level": "B2", "score_min": bad, "score_max": ""},
+    )
+
+    assert response.status_code == 302
+    equivalence.refresh_from_db()
+    assert equivalence.score_min == Decimal("10")
+
+
+def test_equivalence_add_rejects_malformed_score():
+    _entity, exam = make_entity_with_exam()
+    client = Client()
+    client.force_login(make_user("rev-bad2", ("reviewer",)))
+
+    client.post(
+        reverse("catalog:equivalence_add", args=[exam.pk]),
+        {"accredited_level": "B2", "score_min": "16O", "score_max": ""},
+    )
+
+    assert not Equivalence.objects.filter(exam=exam, accredited_level="B2").exists()
+
+
+def test_entity_create_rejects_malformed_equivalence_score():
+    language = Language.objects.create(code="spa", name="Spanish", name_es="Español")
+    client = Client()
+    client.force_login(make_user("rev-bad3", ("reviewer",)))
+
+    client.post(
+        reverse("catalog:entity_new"),
+        {
+            "entity_name": "Bad Board",
+            "exam_name": "Bad Exam",
+            "language": str(language.pk),
+            "eq_level": ["B2"],
+            "eq_min": ["1e7"],
+            "eq_max": [""],
+        },
+    )
+
+    assert not Entity.objects.filter(name="Bad Board").exists()
+
+
+def _make_certificate_for_exam(exam, review_status, **overrides):
+    from documents.models import Certificate, Document
+
+    document = Document.objects.create(
+        fingerprint=f"cert-{exam.pk}-{review_status}".ljust(64, "0")[:64],
+        original_filename="c.pdf",
+        content_type="application/pdf",
+        size_bytes=10,
+        processing_state=Document.ProcessingState.PENDING_REVIEW,
+    )
+    data = {
+        "document": document,
+        "student_name": "Ada",
+        "entity": exam.entity,
+        "exam": exam,
+        "exam_literal": exam.name,
+        "level_literal": "B2",
+        "score_literal": "150",
+        "equivalence": "B1",
+        "review_status": review_status,
+    }
+    data.update(overrides)
+    return Certificate.objects.create(**data)
+
+
+def test_equivalence_update_propagates_to_pending_not_approved():
+    _entity, exam = make_entity_with_exam()
+    pending = _make_certificate_for_exam(exam, "pending")
+    approved = _make_certificate_for_exam(exam, "approved", equivalence="C2")
+    equivalence = Equivalence.objects.create(
+        exam=exam, accredited_level="B2", score_min=Decimal("100"), score_max=Decimal("200")
+    )
+    client = Client()
+    client.force_login(make_user("rev-prop", ("reviewer",)))
+
+    response = client.post(
+        reverse("catalog:equivalence_update", args=[equivalence.pk]),
+        {"accredited_level": "C1", "score_min": "100", "score_max": "200", "is_active": "on"},
+        follow=True,
+    )
+
+    assert response.status_code == 200
+    pending.refresh_from_db()
+    approved.refresh_from_db()
+    assert pending.equivalence == "C1"
+    assert approved.equivalence == "C2"
+    body = response.content.decode()
+    assert "Certificados actualizados" in body
+
+
+def test_entity_update_date_order_propagates():
+    from documents.models import ReviewEvent
+
+    entity, exam = make_entity_with_exam()
+    cert = _make_certificate_for_exam(exam, "pending")
+    client = Client()
+    client.force_login(make_user("rev-prop2", ("reviewer",)))
+
+    client.post(
+        reverse("catalog:entity_update", args=[entity.pk]),
+        {"date_order": "dmy", "is_active": "on", "verification_portal_url": ""},
+    )
+
+    assert ReviewEvent.objects.filter(
+        certificate=cert, event_type=ReviewEvent.EventType.RECOMPUTE
+    ).exists()

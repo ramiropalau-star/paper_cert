@@ -1,5 +1,6 @@
 """Settings used by the automated test suite."""
 
+import os
 import tempfile
 
 from .settings import *  # noqa: F403
@@ -8,12 +9,29 @@ from .settings import AppSettings
 DEBUG = False
 ALLOWED_HOSTS = ["testserver", "localhost", "127.0.0.1"]
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": ":memory:",
+_test_database_url = os.environ.get("TEST_DATABASE_URL", "").strip()
+if _test_database_url:
+    # dj_database_url is not a dependency; parse the common postgres:// form.
+    from urllib.parse import urlparse
+
+    _parsed = urlparse(_test_database_url)
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": _parsed.path.lstrip("/"),
+            "USER": _parsed.username or "",
+            "PASSWORD": _parsed.password or "",
+            "HOST": _parsed.hostname or "localhost",
+            "PORT": str(_parsed.port or 5432),
+        }
     }
-}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": ":memory:",
+        }
+    }
 
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"

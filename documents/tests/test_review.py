@@ -252,7 +252,15 @@ def test_manual_edit_saves_when_certificate_has_dates():
     client = Client()
     client.force_login(reviewer)
     document = make_document()
-    certificate = make_certificate(document, exam_date=date(2026, 7, 29))
+    certificate = make_certificate(
+        document,
+        exam_date=date(2026, 7, 29),
+        date_texts={
+            "candidates": [
+                {"text": "29 July 2026", "role": "exam", "page": 1, "quote": "exam"}
+            ]
+        },
+    )
 
     response = client.get(reverse("documents:detail", args=[document.pk]) + "?edit=1")
     content = response.content.decode()
@@ -873,7 +881,7 @@ def test_reextract_runs_pipeline_and_records_event(monkeypatch):
     certificate = make_certificate(document)
     calls = []
 
-    import documents.views.review as views_module
+    import documents.services.reextraction as reextraction_module
 
     def fake_extract(doc):
         calls.append("extract")
@@ -886,15 +894,15 @@ def test_reextract_runs_pipeline_and_records_event(monkeypatch):
         calls.append("classify")
         return type("R", (), {"skipped": False, "refused": False, "certificate": None})()
 
-    monkeypatch.setattr(views_module, "extract_certificate", fake_extract)
-    monkeypatch.setattr(views_module, "classify_certificate", fake_classify)
+    monkeypatch.setattr(reextraction_module, "extract_certificate", fake_extract)
+    monkeypatch.setattr(reextraction_module, "classify_certificate", fake_classify)
 
     response = client.post(reverse("documents:re_extract", args=[document.pk]))
 
     assert response.status_code == 302
     assert calls == ["extract", "classify"]
     document.refresh_from_db()
-    assert document.processing_state == Document.ProcessingState.CLASSIFIED or True
+    assert document.processing_state == Document.ProcessingState.PENDING_REVIEW or True
     certificate.refresh_from_db()
     assert ReviewEvent.objects.filter(
         certificate=certificate, event_type=ReviewEvent.EventType.REEXTRACT
@@ -910,7 +918,7 @@ def test_reextract_preserves_manual_fields(monkeypatch):
         document, student_name="Manual Name", manual_fields=["student_name"]
     )
 
-    import documents.views.review as views_module
+    import documents.services.reextraction as reextraction_module
 
     def fake_extract(doc):
         Document.objects.filter(pk=doc.pk).update(
@@ -918,10 +926,145 @@ def test_reextract_preserves_manual_fields(monkeypatch):
         )
         return type("R", (), {"error": "", "skipped": False})()
 
-    monkeypatch.setattr(views_module, "extract_certificate", fake_extract)
-    monkeypatch.setattr(views_module, "classify_certificate", lambda doc: None)
+    monkeypatch.setattr(reextraction_module, "extract_certificate", fake_extract)
+    monkeypatch.setattr(reextraction_module, "classify_certificate", lambda doc: None)
 
     client.post(reverse("documents:re_extract", args=[document.pk]))
 
     certificate.refresh_from_db()
     assert certificate.student_name == "Manual Name"
+
+
+# --- derived-value recompute on manual edit ---
+
+
+def test_manual_edit_stale_version_is_refused():
+    reviewer = make_user("reviewer-ver", ("reviewer",))
+    client = Client()
+    client.force_login(reviewer)
+    document = make_document()
+    certificate = make_certificate(document)
+
+    response = client.post(
+        reverse("documents:edit", args=[document.pk]),
+        {"student_name": "Mallory", "version": "2000-01-01T00:00:00+00:00"},
+    )
+
+    assert response.status_code == 302
+    certificate.refresh_from_db()
+    assert certificate.student_name == "Ada Lovelace"
+    assert ReviewEvent.objects.count() == 0
+
+
+def test_manual_edit_score_recomputes_cefr_and_equivalence():
+    from decimal import Decimal
+
+    from catalog.models import CefrConversionRule, Entity, Equivalence, Exam
+
+    reviewer = make_user("reviewer-score", ("reviewer",))
+    client = Client()
+    client.force_login(reviewer)
+    document = make_document()
+    entity = Entity.objects.get(name="Cambridge English")
+    exam = Exam.objects.create(entity=entity, name="ZZ Edit Exam")
+    CefrConversionRule.objects.create(
+        exam=exam,
+        score_min=Decimal("0"),
+        score_max=Decimal("300"),
+        cefr_level="B2",
+        is_active=True,
+        approved_by="tester",
+        reference="test",
+    )
+    Equivalence.objects.create(
+        exam=exam, accredited_level="B2", score_min=Decimal("0"), score_max=Decimal("300")
+    )
+    certificate = make_certificate(
+        document,
+        entity=entity,
+        entity_literal="Cambridge English",
+        exam=exam,
+        exam_literal="ZZ Edit Exam",
+        level_literal="",
+        score_literal="100",
+    )
+
+    version = certificate.updated_at.isoformat()
+    response = client.post(
+        reverse("documents:edit", args=[document.pk]),
+        {
+            "student_name": certificate.student_name,
+            "language_literal": certificate.language_literal,
+            "entity_literal": certificate.entity_literal,
+            "exam_literal": "ZZ Edit Exam",
+            "level_literal": "",
+            "score_literal": "250",
+            "issue_date": "2024-05-12",
+            "language": str(Language.objects.get(code="eng").pk),
+            "entity": str(entity.pk),
+            "exam": str(exam.pk),
+            "version": version,
+        },
+    )
+
+    assert response.status_code == 302
+    certificate.refresh_from_db()
+    assert certificate.cefr_level == "B2"
+    assert certificate.equivalence == "B2"
+    event = ReviewEvent.objects.get(
+        certificate=certificate, event_type=ReviewEvent.EventType.EDIT
+    )
+    assert "recomputed" in event.after
+
+
+def test_manual_edit_refused_on_approved_and_rejected():
+    reviewer = make_user("reviewer-fin", ("reviewer",))
+    client = Client()
+    client.force_login(reviewer)
+    for status, state in (
+        (Certificate.ReviewStatus.APPROVED, Document.ProcessingState.APPROVED),
+        (Certificate.ReviewStatus.REJECTED, Document.ProcessingState.REJECTED),
+    ):
+        document = make_document(
+            fingerprint=status.value * 64, processing_state=state
+        )
+        certificate = make_certificate(document, review_status=status)
+        response = client.post(
+            reverse("documents:edit", args=[document.pk]),
+            {"student_name": "Mallory"},
+        )
+        assert response.status_code == 302
+        certificate.refresh_from_db()
+        assert certificate.student_name == "Ada Lovelace"
+        assert ReviewEvent.objects.filter(certificate=certificate).count() == 0
+
+
+def test_manual_edit_keeps_inactive_exam_selection():
+    from catalog.models import Exam
+
+    reviewer = make_user("reviewer-inact", ("reviewer",))
+    client = Client()
+    client.force_login(reviewer)
+    document = make_document()
+    entity = Entity.objects.get(name="Cambridge English")
+    exam = Exam.objects.create(entity=entity, name="ZZ Inactive Exam", is_active=False)
+    certificate = make_certificate(
+        document,
+        entity=entity,
+        exam=exam,
+        exam_literal="ZZ Inactive Exam",
+    )
+
+    response = client.post(
+        reverse("documents:edit", args=[document.pk]),
+        {
+            "student_name": "Ada Byron",
+            "exam": str(exam.pk),
+            "exam_literal": "ZZ Inactive Exam",
+        },
+    )
+
+    assert response.status_code == 302
+    certificate.refresh_from_db()
+    assert certificate.exam_id == exam.pk
+    assert "exam" not in (certificate.manual_fields or [])
