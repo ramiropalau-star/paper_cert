@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 import pytest
 from django.contrib.auth.models import Group, User
@@ -168,6 +169,46 @@ def test_correction_proposes_scoped_candidate():
     assert proposal.scope_entity_id == entity.pk
     assert proposal.lifecycle == "candidate"
     assert proposal.provenance["observations"][0]["source"] == "review_correction"
+
+
+def test_date_correction_proposes_alias_for_fragmented_value():
+    reviewer = make_user("rev-date", ("reviewer",))
+    document = make_document()
+    add_page(
+        document,
+        text=(
+            "CERTIFICADO DE IDIOMA\n"
+            "Fecha de expedición:\n"
+            "3\nde\noctubre\nde\n2023\n"
+            "Otro texto"
+        ),
+    )
+    certificate = make_certificate(document=document, issue_date=None)
+
+    outcome = apply_manual_edit(
+        certificate, {"issue_date": date(2023, 10, 3)}, reviewer
+    )
+
+    assert outcome.ok
+    proposal = FieldLabelAlias.objects.get(field="issue_date")
+    assert "fecha de expedicion" in proposal.normalized_alias
+    assert proposal.lifecycle == "candidate"
+
+
+def test_date_correction_proposes_alias_same_line():
+    reviewer = make_user("rev-date2", ("reviewer",))
+    document = make_document()
+    add_page(document, text="Issue date: 3 de octubre de 2023\nScore: 89")
+    certificate = make_certificate(document=document, issue_date=None)
+
+    outcome = apply_manual_edit(
+        certificate, {"issue_date": "2023-10-03"}, reviewer
+    )
+
+    assert outcome.ok
+    proposal = FieldLabelAlias.objects.get(field="issue_date")
+    assert proposal.alias == "Issue date"
+    assert proposal.lifecycle == "candidate"
 
 
 def test_proposal_dismissal_via_reject():
