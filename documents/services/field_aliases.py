@@ -13,6 +13,8 @@ aliases never auto-activate over an existing active alias.
 
 from __future__ import annotations
 
+import unicodedata
+from datetime import date, datetime
 from typing import Any
 
 from django.conf import settings
@@ -22,6 +24,7 @@ from django.utils import timezone
 from catalog.models import Entity
 from catalog.normalization import normalize_alias_text
 from documents.models import Document, FieldLabelAlias
+from documents.services.months import MONTH_NUMBERS
 
 # Alias injection is capped so the prompt and fallbacks stay bounded.
 MAX_ALIASES_PER_FIELD = 20
@@ -314,6 +317,9 @@ _EDIT_TO_ALIAS_FIELD = {
     "level_literal": "level",
     "score_literal": "score",
     "certificate_code": "certificate_code",
+    "issue_date": "issue_date",
+    "exam_date": "exam_date",
+    "result_date": "result_date",
 }
 
 _LABEL_MAX_LEN = 60
@@ -329,41 +335,159 @@ def _looks_like_label(text: str) -> bool:
     return letters >= max(2, len(text) // 3)
 
 
-def _printed_label_for_value(document, value: str) -> str | None:
+def _fold_search(text: str) -> str:
+    """Accent-stripped, casefolded, whitespace-collapsed text for searching.
+
+    Used only to LOCATE a printed value; the extracted label keeps its
+    original folded form (accents stripped) which ``normalize_alias_text``
+    would produce anyway.
+    """
+    folded = unicodedata.normalize("NFKD", text or "")
+    folded = "".join(ch for ch in folded if not unicodedata.combining(ch))
+    return " ".join(folded.split()).casefold()
+
+
+# month number -> folded month names (full names only, abbreviations excluded)
+_MONTH_NAMES_BY_NUM: dict[int, list[str]] = {}
+for _name, _num in MONTH_NUMBERS.items():
+    if len(_name) >= 4:
+        _MONTH_NAMES_BY_NUM.setdefault(_num, []).append(_name)
+
+
+def _date_variants(value: date) -> list[str]:
+    """Printed forms a date value may take on a certificate."""
+    variants = {
+        value.isoformat(),
+        f"{value.day}/{value.month}/{value.year}",
+        f"{value.day}-{value.month}-{value.year}",
+        f"{value.day}.{value.month}.{value.year}",
+        f"{value.day:02d}/{value.month:02d}/{value.year}",
+        f"{value.day:02d}-{value.month:02d}-{value.year}",
+        f"{value.day:02d}.{value.month:02d}.{value.year}",
+    }
+    for name in _MONTH_NAMES_BY_NUM.get(value.month, []):
+        variants.add(f"{value.day} de {name} de {value.year}")
+        variants.add(f"{value.day} {name} {value.year}")
+        variants.add(f"{name} {value.day}, {value.year}")
+        variants.add(f"{name} {value.day} {value.year}")
+    return sorted(variants, key=len, reverse=True)[:60]
+
+
+def _search_needles(value: Any) -> list[str]:
+    """Raw printed forms to look for; dates expand to common layouts."""
+    if isinstance(value, datetime):
+        value = value.date()
+    if isinstance(value, date):
+        return _date_variants(value)
+    text = str(value or "").strip()
+    if not text:
+        return []
+    try:
+        parsed = date.fromisoformat(text)
+    except ValueError:
+        return [text]
+    return _date_variants(parsed) + [text]
+
+
+def _label_tail(prefix: str) -> str | None:
+    """Extract a label-like trailing segment from folded prefix text."""
+    head = prefix.rstrip(" \t:;-–—·|")
+    if ":" in head:
+        head = head.rsplit(":", 1)[1].strip(" \t:;-–—·|")
+    words = head.split(" ")
+    collected: list[str] = []
+    size = 0
+    for word in reversed(words):
+        if any(ch.isdigit() for ch in word):
+            break
+        if size + len(word) + 1 > _LABEL_MAX_LEN:
+            break
+        collected.append(word)
+        size += len(word) + 1
+    candidate = " ".join(reversed(collected)).strip(" \t:;-–—·|")
+    return candidate if _looks_like_label(candidate) else None
+
+
+def _folded_label_for_value(document, folded_needles: list[str]) -> str | None:
+    """Locate a value in folded page text, tolerating line breaks inside it.
+
+    Single-line matches are tried first; then windows of up to six
+    consecutive lines are joined so fragmented values ("3 / de / octubre /
+    de / 2023") still match. The label is the folded text before the value
+    on its starting line, or the nearest previous non-empty label-like line.
+    """
+    for page in document.pages.order_by("page_number"):
+        lines = (page.text or "").splitlines()
+        folded = [_fold_search(line) for line in lines]
+        for span in (1, 2, 3, 4, 5, 6):
+            for start in range(0, len(lines) - span + 1):
+                block_lines = folded[start : start + span]
+                block = " ".join(block_lines)
+                for needle in folded_needles:
+                    pos = block.find(needle)
+                    if pos < 0:
+                        continue
+                    # Locate the block line where the value starts.
+                    offset = 0
+                    value_line = start
+                    prefix = ""
+                    for index, line_text in enumerate(block_lines):
+                        line_end = offset + len(line_text)
+                        if pos <= line_end:
+                            value_line = start + index
+                            prefix = line_text[: max(0, pos - offset)]
+                            break
+                        offset = line_end + 1
+                    candidate = _label_tail(prefix)
+                    if candidate:
+                        return candidate
+                    for prev in range(value_line - 1, max(value_line - 4, -1), -1):
+                        prev_text = folded[prev].strip()
+                        if not prev_text:
+                            continue
+                        return prev_text if _looks_like_label(prev_text) else None
+    return None
+
+
+def _printed_label_for_value(document, value: Any) -> str | None:
     """Find a plausible printed label adjacent to a corrected value.
 
     Checks the same line before the value, then the previous non-empty
-    line. Returns the label text or None when nothing label-like exists.
+    line. Values printed across several lines or with accents are located
+    through a folded, windowed fallback. Returns the label text or None
+    when nothing label-like exists.
     """
     from documents.services.extraction import _norm_text
 
-    needle = _norm_text(value)
-    if not needle:
+    needles = _search_needles(value)
+    if not needles:
         return None
+    folded_needles = [n for n in (_fold_search(n) for n in needles) if n]
     for page in document.pages.order_by("page_number"):
         lines = (page.text or "").splitlines()
         for index, raw in enumerate(lines):
             folded = _norm_text(raw)
-            pos = folded.find(needle)
-            if pos < 0:
-                continue
-            # Same-line prefix: take raw text up to the value's position.
-            # Folded/raw lengths can differ slightly; approximate by
-            # searching the raw line case-insensitively for the value.
-            lowered = raw.casefold()
-            raw_pos = lowered.find(value.strip().casefold())
-            if raw_pos > 0:
-                prefix = raw[:raw_pos].strip(" \t:;.-–—·|")
-                if _looks_like_label(prefix):
-                    return prefix
-            for prev in range(index - 1, max(index - 4, -1), -1):
-                candidate = lines[prev].strip()
-                if not candidate:
+            for needle in needles:
+                pos = folded.find(_norm_text(needle))
+                if pos < 0:
                     continue
-                if _looks_like_label(candidate):
-                    return candidate
-                return None
-    return None
+                # Same-line prefix: take raw text up to the value's position.
+                # Folded/raw lengths can differ slightly; approximate by
+                # searching the raw line case-insensitively for the value.
+                lowered = raw.casefold()
+                raw_pos = lowered.find(str(needle).strip().casefold())
+                if raw_pos > 0:
+                    prefix = raw[:raw_pos].strip(" \t:;.-–—·|")
+                    if _looks_like_label(prefix):
+                        return prefix
+                for prev in range(index - 1, max(index - 4, -1), -1):
+                    candidate = lines[prev].strip()
+                    if not candidate:
+                        continue
+                    if _looks_like_label(candidate):
+                        return candidate
+                    return None
+    return _folded_label_for_value(document, folded_needles)
 
 
 def propose_correction_aliases(certificate, edits: dict[str, Any], actor) -> list[str]:
@@ -378,7 +502,12 @@ def propose_correction_aliases(certificate, edits: dict[str, Any], actor) -> lis
     document = certificate.document
     for edit_field, alias_field in _EDIT_TO_ALIAS_FIELD.items():
         new_value = edits.get(edit_field)
-        if not isinstance(new_value, str) or not new_value.strip():
+        if isinstance(new_value, str):
+            if not new_value.strip():
+                continue
+        elif isinstance(new_value, (date, datetime)):
+            pass
+        else:
             continue
         label = _printed_label_for_value(document, new_value)
         if label is None:
