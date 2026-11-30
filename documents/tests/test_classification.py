@@ -16,6 +16,7 @@ from documents.services.classification import (
     parse_score,
     resolve_entity,
     resolve_exam,
+    resolve_exam_from_level,
     resolve_language,
 )
 
@@ -113,6 +114,38 @@ def test_exam_alias_matching_accepts_known_variants():
     assert exam is not None and exam.name == "B2 First"
     assert resolve_exam("Integrated Skills in English (ISE)", None, None).name == "ISE"
     assert resolve_exam("Examen Inventado", None, None) is None
+
+
+def test_level_literal_exam_mention_resolves_roman_letters():
+    # "CEFR Level B2(ISE ll)" — the "ll" token is a roman "II" printed with
+    # letters and must resolve to ISE II, not ISE I.
+    entity = resolve_entity("Trinity College London")
+    language = resolve_language("English")
+    exam = resolve_exam_from_level("CEFR Level B2(ISE ll)", entity, language)
+    assert exam is not None and exam.name == "ISE II"
+
+
+def test_level_literal_exam_mention_ignores_bare_family_names():
+    # "(ISE)" alone carries no qualifier and must not override the literal.
+    entity = resolve_entity("Trinity College London")
+    language = resolve_language("English")
+    assert resolve_exam_from_level("CEFR Level B2 (ISE)", entity, language) is None
+
+
+def test_level_literal_exam_mention_conflicting_mentions_stay_unresolved():
+    entity = resolve_entity("Trinity College London")
+    language = resolve_language("English")
+    assert resolve_exam_from_level("B2(ISE II) C1(ISE III)", entity, language) is None
+
+
+def test_level_literal_exam_mention_level_title_resolves_ofqual_exam():
+    # Trinity "Level 1 Certificate" is the Ofqual title of ISE II (B2).
+    exam = resolve_exam(
+        "Integrated Skills in English (ISE) Level 1 Certificate in ESOL International",
+        None,
+        None,
+    )
+    assert exam is not None and exam.name == "ISE II"
 
 
 # --- 8.2 language and entity classification ---

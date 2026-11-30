@@ -137,7 +137,12 @@ def _recompute_values(certificate: Certificate, document: Document) -> list[str]
     if "entity" not in manual:
         certificate.entity = resolve_entity(certificate.entity_literal)
     if "exam" not in manual:
-        resolved_exam = resolve_exam(
+        from documents.services.classification import resolve_exam_from_level
+
+        level_exam = resolve_exam_from_level(
+            certificate.level_literal, certificate.entity, certificate.language
+        )
+        resolved_exam = level_exam or resolve_exam(
             certificate.exam_literal, certificate.entity, certificate.language
         )
         if resolved_exam is None and certificate.exam_id:
