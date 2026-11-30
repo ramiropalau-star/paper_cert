@@ -229,40 +229,52 @@ ENTITIES = [
             ),
             ("GESE", "eng"),
             ("ISE 0", "eng"),
+            # Ofqual titles: ISE I is "Entry Level Certificate (Entry 3)";
+            # "Level N Certificate in ESOL International" maps to ISE N+1
+            # (Level 1 = ISE II / B2, Level 2 = ISE III / C1, Level 3 = ISE IV / C2).
             (
                 "ISE I",
                 "eng",
                 [
-                    "Integrated Skills in English (ISE) Level 1 Certificate in ESOL International",
-                    "Integrated Skills in English (ISE) Level 1",
+                    "Integrated Skills in English (ISE) Entry Level Certificate in ESOL International (Entry 3)",
+                    "TCL Entry Level Certificate in ESOL International (Entry 3)",
+                    "ISE Entry Level Certificate in ESOL International (Entry 3)",
                     "Integrated Skills in English I",
-                    "ISE Level 1 Certificate in ESOL International",
-                    "ISE Level 1",
                 ],
             ),
             (
                 "ISE II",
                 "eng",
                 [
-                    "Integrated Skills in English (ISE) Level 2 Certificate in ESOL International",
-                    "Integrated Skills in English (ISE) Level 2",
+                    "Integrated Skills in English (ISE) Level 1 Certificate in ESOL International",
+                    "Integrated Skills in English (ISE) Level 1",
                     "Integrated Skills in English II",
-                    "ISE Level 2 Certificate in ESOL International",
-                    "ISE Level 2",
+                    "ISE Level 1 Certificate in ESOL International",
+                    "ISE Level 1",
                 ],
             ),
             (
                 "ISE III",
                 "eng",
                 [
+                    "Integrated Skills in English (ISE) Level 2 Certificate in ESOL International",
+                    "Integrated Skills in English (ISE) Level 2",
+                    "Integrated Skills in English III",
+                    "ISE Level 2 Certificate in ESOL International",
+                    "ISE Level 2",
+                ],
+            ),
+            (
+                "ISE IV",
+                "eng",
+                [
                     "Integrated Skills in English (ISE) Level 3 Certificate in ESOL International",
                     "Integrated Skills in English (ISE) Level 3",
-                    "Integrated Skills in English III",
+                    "Integrated Skills in English IV",
                     "ISE Level 3 Certificate in ESOL International",
                     "ISE Level 3",
                 ],
             ),
-            ("ISE IV", "eng"),
         ]
         + [(f"GESE Grade {grade}", "eng") for grade in range(1, 13)]
         + [(f"SEW {level}", "eng") for level in ("B1", "B2", "B2+", "C1")],

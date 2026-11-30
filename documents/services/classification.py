@@ -206,6 +206,66 @@ def resolve_exam(literal: str, entity: Entity | None, language: Language | None)
     return None
 
 
+# Exam mentions embedded in level text, e.g. "CEFR Level B2(ISE ll)".
+# Parenthesized/bracketed fragments are candidates; a fragment only counts
+# when it carries an exam qualifier (digit, "level"/"grade"/"module"/"entry")
+# or a roman-numeral token, so bare family names like "(ISE)" never override
+# the exam literal.
+_LEVEL_EXAM_PARENS_RE = re.compile(r"[\(\[\{]([^()\[\]{}]{2,60})[\)\]\}]")
+_ROMAN_TOKEN_MAP = {"l": "i", "ll": "ii", "lll": "iii"}
+_EXAM_QUALIFIER_RE = re.compile(
+    r"\d|\blevel\b|\bgrade\b|\bmodule\b|\bentry\b", re.IGNORECASE
+)
+_ROMAN_TOKEN_RE = re.compile(
+    r"^(?:i{1,3}|iv|vi{1,3}|ix|x|l{1,3})$", re.IGNORECASE
+)
+
+
+def _level_exam_candidates(level_literal: str) -> list[str]:
+    """Extract exam-mention candidates from parenthesized level text."""
+    candidates: list[str] = []
+    for match in _LEVEL_EXAM_PARENS_RE.finditer(level_literal or ""):
+        inner = match.group(1).strip()
+        tokens = [
+            _ROMAN_TOKEN_MAP.get(token.strip(".,;:").casefold(), token)
+            for token in inner.split()
+        ]
+        candidate = " ".join(tokens).strip()
+        if not candidate:
+            continue
+        has_qualifier = bool(_EXAM_QUALIFIER_RE.search(candidate)) or any(
+            _ROMAN_TOKEN_RE.match(token.strip(".,;:").casefold()) for token in tokens
+        )
+        if has_qualifier:
+            candidates.append(candidate)
+    return candidates
+
+
+def resolve_exam_from_level(
+    level_literal: str, entity: Entity | None, language: Language | None
+) -> Exam | None:
+    """Resolve an exam explicitly named inside the level text.
+
+    Some issuers embed the exam variant in the level field, e.g.
+    "CEFR Level B2(ISE ll)" where "ll" is a roman "II" printed with
+    letters. Returns the exam only when every resolvable mention agrees on
+    a single catalog entry.
+    """
+    resolved: list[Exam] = []
+    seen: set[str] = set()
+    for candidate in _level_exam_candidates(level_literal):
+        key = _norm(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        exam = resolve_exam(candidate, entity, language)
+        if exam is not None and exam not in resolved:
+            resolved.append(exam)
+    if len(resolved) == 1:
+        return resolved[0]
+    return None
+
+
 def explicit_cefr(level_literal: str) -> str:
     """Return an explicit CEFR token printed in the level text, if any."""
     match = CEFR_TOKEN.search(_norm(level_literal))
@@ -681,7 +741,15 @@ def classify_certificate(
             if "entity" not in manual:
                 certificate.entity = resolve_entity(certificate.entity_literal)
             if "exam" not in manual:
-                certificate.exam = resolve_exam(
+                # An exam named inside the level text (e.g. "B2(ISE ll)") is
+                # more specific than the exam literal and wins when it
+                # resolves to a single catalog entry.
+                level_exam = resolve_exam_from_level(
+                    certificate.level_literal,
+                    certificate.entity,
+                    certificate.language,
+                )
+                certificate.exam = level_exam or resolve_exam(
                     certificate.exam_literal, certificate.entity, certificate.language
                 )
 
