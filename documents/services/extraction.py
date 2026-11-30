@@ -22,7 +22,7 @@ from django.utils import timezone
 from pydantic import BaseModel, Field, ValidationError
 
 from documents.models import Certificate, Document, ExtractionRun
-from documents.services.classification import parse_date_text
+from documents.services.classification import _extract_date_substring, parse_date_text
 from documents.services.field_aliases import aliases_for_document
 from documents.services.labels import apply_manual_review_label
 from documents.services.months import (
@@ -490,6 +490,44 @@ def _persist_certificate(
             }
     defaults["unverified_fields"] = sorted(set(unverified_fields or ()) - manual)
 
+    # Deterministic exam rescue: when the model's exam value is missing,
+    # unevidenced, or failed evidence verification but pre-detection
+    # confidently matched a catalog exam, store the matched exam name as
+    # the literal — it is printed verbatim in the document text.
+    pre = pre_detection or {}
+    pre_exam = str(pre.get("exam") or "").strip()
+    exam_literal = (defaults.get("exam_literal") or "").strip()
+    exam_unreliable = (
+        not exam_literal
+        or "exam_literal" in (unverified_fields or set())
+        or (exam_literal and payload.exam.evidence is None)
+    )
+    if (
+        "exam_literal" not in manual
+        and pre.get("result") == "match"
+        and pre_exam
+        and pre.get("exam_id")
+        and exam_unreliable
+    ):
+        page_texts = _page_texts(document)
+        for page_number in sorted(page_texts):
+            for line in page_texts[page_number].splitlines():
+                if _norm_text(pre_exam) in _norm_text(line):
+                    defaults["exam_literal"] = pre_exam
+                    defaults["evidence"]["exam"] = {
+                        "page": page_number,
+                        "quote": line.strip(),
+                    }
+                    defaults["field_confidence"]["exam"] = 0.4
+                    if "exam_literal" not in defaults["unverified_fields"]:
+                        defaults["unverified_fields"] = sorted(
+                            [*defaults["unverified_fields"], "exam_literal"]
+                        )
+                    break
+            else:
+                continue
+            break
+
     certificate, _created = Certificate.objects.update_or_create(
         document=document, defaults=defaults
     )
@@ -535,7 +573,16 @@ def _validate_evidence(payload: ExtractionPayload, page_texts: dict[int, str]) -
             kept.append(candidate)
             continue
         page_text = page_texts.get(candidate.page)
-        if page_text is not None and _quote_in_page(candidate.quote, page_text):
+        quote_verified = (
+            page_text is not None and _quote_in_page(candidate.quote, page_text)
+        )
+        # The quote must also support the date value itself: models
+        # occasionally attach a real quote from the page to a fabricated
+        # date, which a page-level check alone cannot catch. The value
+        # counts as supported when it appears verbatim in the quote or
+        # parses to the same date as a token inside it.
+        value_verified = _date_value_supported(candidate.text, candidate.quote)
+        if quote_verified and value_verified:
             kept.append(candidate)
         else:
             logger.info(
@@ -544,6 +591,20 @@ def _validate_evidence(payload: ExtractionPayload, page_texts: dict[int, str]) -
             )
     payload.dates = kept
     return unverified
+
+
+def _date_value_supported(text: str, quote: str) -> bool:
+    """True when ``quote`` verbatim-contains ``text`` or carries the same date."""
+    if _norm_text(text) in _norm_text(quote):
+        return True
+    parsed_text, _ambiguous = parse_date_text(text)
+    if parsed_text is None:
+        return False
+    token = _extract_date_substring(quote)
+    if not token:
+        return False
+    parsed_quote, _ambiguous = parse_date_text(token)
+    return parsed_quote is not None and parsed_quote == parsed_text
 
 
 def _page_texts(document: Document) -> dict[int, str]:

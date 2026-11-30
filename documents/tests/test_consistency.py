@@ -159,6 +159,28 @@ def test_exam_mismatch_flagged():
     assert check["entity_mismatch"] is False
 
 
+def test_unresolved_exam_still_flags_mismatch():
+    """A confident pre-detection whose exam literal fails to resolve is a
+    mismatch too — it must trigger review and the bounded re-run."""
+    _detected, resolved, _exam = _entities()
+    pre = {
+        "result": "match",
+        "entity_id": resolved.pk,
+        "exam_id": 999999,
+        "confidence": 0.9,
+        "margin": 0.5,
+    }
+    document, certificate = _classified_document(pre, exam_literal="Unlisted Cert")
+
+    classify_certificate(document)
+
+    certificate.refresh_from_db()
+    assert certificate.exam_id is None
+    check = certificate.pre_detection["consistency"]
+    assert check["exam_mismatch"] is True
+    assert "entity_mismatch" in certificate.review_reasons
+
+
 def test_entity_mismatch_reason_renders():
     from documents.review_display import review_reason_items
 

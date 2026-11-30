@@ -46,14 +46,13 @@ def issuer_consistency(certificate: Certificate) -> dict[str, Any]:
     if pre.get("result") != "match":
         return result
     pre_entity = pre.get("entity_id")
-    if (
-        pre_entity is not None
-        and certificate.entity_id is not None
-        and pre_entity != certificate.entity_id
-    ):
+    # A confident pre-detection that fails to resolve (FK stays None) is
+    # just as much a mismatch as resolving to a different catalog entry:
+    # the printed literal did not map back to what the text matcher saw.
+    if pre_entity is not None and certificate.entity_id != pre_entity:
         result["entity_mismatch"] = True
     pre_exam = pre.get("exam_id")
-    if pre_exam is not None and certificate.exam_id is not None and pre_exam != certificate.exam_id:
+    if pre_exam is not None and certificate.exam_id != pre_exam:
         result["exam_mismatch"] = True
     return result
 
