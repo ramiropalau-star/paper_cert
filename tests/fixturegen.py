@@ -52,7 +52,7 @@ AMBIGUOUS_DATE_LINES = [
     "LANGUAGE CERTIFICATE",
     "Student Name: Alan Turing",
     "Language: English",
-    "Certifying Entity: Cambridge English",
+    "Certifying Entity: IELTS",
     "Exam: C1 Advanced",
     "Level: C1",
     "Score: 190",

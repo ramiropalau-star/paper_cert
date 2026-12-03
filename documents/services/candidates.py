@@ -23,6 +23,28 @@ def _extraction():
 MAX_VALUE_LEN = 120
 MAX_DATE_CANDIDATES = 10
 
+# Values that are really label echoes, never legitimate field content.
+_GENERIC_VALUE_FOLDS = frozenset(
+    {
+        "level",
+        "score",
+        "result",
+        "name",
+        "date",
+        "exam",
+        "examen",
+        "language",
+        "idioma",
+        "entity",
+        "entidad",
+        "certificate",
+        "certificado",
+        "test",
+        "centre",
+        "center",
+    }
+)
+
 # Conservative builtin label vocabulary per extraction field. Alias-map
 # entries are added on top at scan time.
 _FIELD_LABELS: dict[str, tuple[str, ...]] = {
@@ -127,6 +149,8 @@ def _plausible_value(value: str) -> bool:
     if not value or len(value) > MAX_VALUE_LEN:
         return False
     folded = _fold(value)
+    if folded in _GENERIC_VALUE_FOLDS:
+        return False
     return not any(token in folded for token in _VALUE_STOP_TOKENS)
 
 
@@ -294,22 +318,28 @@ def apply_candidates(
     payload,  # ExtractionPayload
     candidates: CandidateSet,
     page_texts: dict[int, str],
+    *,
+    replace_unverified: set[str] | None = None,
 ) -> set[str]:
     """Fill empty payload fields from verified candidates.
 
     A candidate is applied only when its stored quote appears verbatim on
     the cited page; applied values carry low confidence and are reported in
-    the returned set so the caller marks them unverified. Date candidates
-    are appended to ``payload.dates`` when not already present.
+    the returned set so the caller marks them unverified. Fields named in
+    ``replace_unverified`` (payload field names whose model evidence failed
+    verification) may be overwritten by a verified candidate — a
+    deterministic value beats a hallucinated one. Date candidates are
+    appended to ``payload.dates`` when not already present.
     """
     ext = _extraction()
     unverified: set[str] = set()
+    replaceable = replace_unverified or set()
     for name, candidate in candidates.fields.items():
         attribute = _extraction().LITERAL_FIELDS.get(name)
         if attribute is None:
             continue
         target = getattr(payload, name, None)
-        if target is None or (target.value or "").strip():
+        if target is not None and (target.value or "").strip() and name not in replaceable:
             continue
         page_text = page_texts.get(candidate.page, "")
         if not _quote_verifies(candidate.quote, page_text):

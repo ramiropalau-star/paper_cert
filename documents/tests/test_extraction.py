@@ -565,7 +565,7 @@ def test_out_of_range_confidence_is_rejected_and_repaired():
     assert "confidence" in repair
 
 
-def test_unsupported_evidence_quote_is_kept_unverified_without_repair():
+def test_unsupported_evidence_quote_is_kept_unverified():
     document = make_document()
     add_page(document, 1, PAGE_TEXT)
     bad = payload_dict()
@@ -575,7 +575,9 @@ def test_unsupported_evidence_quote_is_kept_unverified_without_repair():
     result = extract_certificate(document, llm=llm, store=FakeStore())
 
     assert result.state == Document.ProcessingState.EXTRACTED
-    assert len(llm.calls) == 1
+    # First pass + one bounded evidence-repair attempt (fails silently
+    # when the fake has no queued response).
+    assert len(llm.calls) == 2
     certificate = Certificate.objects.get(document=document)
     assert "student_name" in certificate.unverified_fields
 
@@ -712,6 +714,28 @@ def test_empty_student_name_uses_label_fallback():
     assert certificate.evidence["student_name"]["quote"] == "Ariadna Vidal García"
 
 
+def test_label_echo_student_name_is_replaced_by_fallback():
+    document = make_document()
+    label_line = "Obtingut per · Obtenido por · Obtained by"
+    add_page(
+        document,
+        1,
+        "CERTIFICATE OF ENGLISH\n" + label_line + "\nAriadna Vidal García\nquote",
+    )
+    data = payload_dict(
+        student_name=field("Obtenido por · Obtained by", quote=label_line),
+        dates=[],
+    )
+    llm = FakeLlm([json.dumps(data)])
+
+    result = extract_certificate(document, llm=llm, store=FakeStore())
+
+    assert result.state == Document.ProcessingState.EXTRACTED
+    certificate = Certificate.objects.get(document=document)
+    assert certificate.student_name == "Ariadna Vidal García"
+    assert certificate.evidence["student_name"]["quote"] == "Ariadna Vidal García"
+
+
 def test_student_name_fallback_rejects_boilerplate():
     document = make_document()
     add_page(
@@ -756,7 +780,8 @@ def test_score_fallback_fills_empty_score():
 
     certificate = Certificate.objects.get(document=document)
     assert certificate.score_literal == "80 /100"
-    assert "score_literal" in certificate.unverified_fields
+    # The fallback quote verifies verbatim, so the field is not unverified.
+    assert "score_literal" not in certificate.unverified_fields
 
 
 def test_malformed_score_set_recovers_overall_score():
@@ -775,7 +800,7 @@ def test_malformed_score_set_recovers_overall_score():
 
     certificate = Certificate.objects.get(document=document)
     assert certificate.score_literal == "179"
-    assert "score_literal" in certificate.unverified_fields
+    assert "score_literal" not in certificate.unverified_fields
 
 
 def test_trailing_overall_score_label_recovers_value():
@@ -831,6 +856,7 @@ def test_second_pass_recovers_missing_score_and_date():
     add_page(
         document,
         1,
+        "student: Ada Lovelace\n"
         "Cambridge English B2 First CERT-123 English quote text\nissued 12 May 2024",
     )
     primary = payload_dict(
@@ -1151,7 +1177,8 @@ def test_persist_rescues_unevidenced_exam_from_pre_detection():
 
     assert certificate.exam_literal == "PACLE C1"
     assert "PACLE C1" in certificate.evidence["exam"]["quote"]
-    assert "exam_literal" in certificate.unverified_fields
+    # The rescued quote verifies verbatim, so the field is not unverified.
+    assert "exam_literal" not in certificate.unverified_fields
 
 
 def test_persist_rescues_unverified_exam_from_pre_detection():
@@ -1196,3 +1223,136 @@ def test_persist_keeps_exam_when_pre_detection_not_match():
     )
 
     assert certificate.exam_literal == "CEFR (Common European Framework)"
+
+
+_PRE_ISSUER_MATCH = {
+    "result": "match",
+    "exam": "B2 First",
+    "exam_id": 8,
+    "entity": "Cambridge English",
+    "entity_id": 3,
+    "language": "English",
+    "confidence": 1.0,
+    "margin": 0.6,
+}
+
+
+def test_persist_rescues_unverified_entity_and_language():
+    """Hallucinated issuer/language literals lose to pre-detection matches."""
+    document = make_document()
+    add_page(document, 1, PAGE_TEXT)
+    payload = ExtractionPayload.model_validate(
+        payload_dict(
+            entity=field(
+                "Instituto Cervantes", quote="Issuing Body: Instituto Cervantes"
+            ),
+            language=field("Spanish", quote="Language of the Examination: Spanish"),
+        )
+    )
+
+    certificate = _persist_certificate(
+        document,
+        payload,
+        {"entity_literal", "language_literal"},
+        pre_detection=_PRE_ISSUER_MATCH,
+    )
+
+    assert certificate.entity_literal == "Cambridge English"
+    assert certificate.language_literal == "English"
+    assert certificate.evidence["entity"]["quote"] == "Cambridge English"
+    # Rescued literals carry verbatim quotes, so they are not unverified.
+    assert "entity_literal" not in certificate.unverified_fields
+    assert "language_literal" not in certificate.unverified_fields
+
+
+def test_persist_keeps_verified_entity_and_language_literals():
+    """Model literals with page-verified evidence are never overwritten."""
+    document = make_document()
+    add_page(document, 1, PAGE_TEXT)
+    payload = ExtractionPayload.model_validate(
+        payload_dict(
+            entity=field("Cambridge", quote="Cambridge English B2 First CERT-123"),
+            language=field("English", quote="English quote text"),
+        )
+    )
+
+    certificate = _persist_certificate(
+        document, payload, set(), pre_detection=_PRE_ISSUER_MATCH
+    )
+
+    assert certificate.entity_literal == "Cambridge"
+    assert certificate.language_literal == "English"
+
+
+# --- evidence repair pass ---
+
+
+def _null_fields_payload(**overrides) -> dict:
+    """payload_dict with every literal field nulled, then overrides applied."""
+    empty = {"value": None, "evidence": None, "confidence": None}
+    data = payload_dict(
+        student_name=empty,
+        language=empty,
+        entity=empty,
+        issuing_body=empty,
+        test_center=empty,
+        exam=empty,
+        level=empty,
+        score=empty,
+        certificate_code=empty,
+        dates=[],
+    )
+    data.update(overrides)
+    return data
+
+
+def test_evidence_repair_adopts_verified_quote():
+    """A second pass fixes a bad quote; the field leaves unverified."""
+    document = make_document()
+    add_page(document, 1, PAGE_TEXT)
+    bad = payload_dict(student_name=field("Ada Lovelace", quote="missing quote"))
+    repaired = _null_fields_payload(
+        student_name=field("Ada Lovelace", quote="student: Ada Lovelace")
+    )
+    llm = FakeLlm([json.dumps(bad), json.dumps(repaired)])
+
+    result = extract_certificate(document, llm=llm, store=FakeStore())
+
+    assert result.state == Document.ProcessingState.EXTRACTED
+    assert len(llm.calls) == 2
+    repair_prompt = llm.calls[1]["messages"][-1]["content"]
+    assert "student_name" in repair_prompt
+    certificate = Certificate.objects.get(document=document)
+    assert certificate.student_name == "Ada Lovelace"
+    assert "student_name" not in certificate.unverified_fields
+    assert certificate.evidence["student_name"]["quote"] == "student: Ada Lovelace"
+
+
+def test_evidence_repair_rejects_value_not_printed():
+    """A verbatim quote cannot launder a fabricated value."""
+    document = make_document()
+    add_page(document, 1, PAGE_TEXT)
+    bad = payload_dict(student_name=field("Ada Lovelace", quote="missing quote"))
+    repaired = _null_fields_payload(
+        student_name=field("Someone Invented", quote="student: Ada Lovelace")
+    )
+    llm = FakeLlm([json.dumps(bad), json.dumps(repaired)])
+
+    extract_certificate(document, llm=llm, store=FakeStore())
+
+    certificate = Certificate.objects.get(document=document)
+    assert certificate.student_name == "Ada Lovelace"
+    assert "student_name" in certificate.unverified_fields
+
+
+def test_evidence_repair_keeps_field_when_repair_returns_null():
+    document = make_document()
+    add_page(document, 1, PAGE_TEXT)
+    bad = payload_dict(student_name=field("Ada Lovelace", quote="missing quote"))
+    llm = FakeLlm([json.dumps(bad), json.dumps(_null_fields_payload())])
+
+    extract_certificate(document, llm=llm, store=FakeStore())
+
+    certificate = Certificate.objects.get(document=document)
+    assert certificate.student_name == "Ada Lovelace"
+    assert "student_name" in certificate.unverified_fields

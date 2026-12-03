@@ -231,7 +231,8 @@ def test_rerun_once_with_resolved_profile():
     certificate.entity = resolved
     certificate.exam = None
     certificate.save()
-    llm = FakeLlm([json.dumps(_payload(entity=_field("Other Board")))])
+    rerun_payload = json.dumps(_payload(entity=_field("Other Board")))
+    llm = FakeLlm([rerun_payload, rerun_payload])
 
     assert rerun_with_resolved_profile(document, certificate, llm=llm) is True
     assert rerun_with_resolved_profile(document, certificate, llm=llm) is False
@@ -239,7 +240,8 @@ def test_rerun_once_with_resolved_profile():
     run = ExtractionRun.objects.get(document=document, fallback_used=RERUN_MARKER)
     assert run.status == ExtractionRun.Status.COMPLETED
     assert run.profile_id == profile.pk
-    assert len(llm.calls) == 1
+    # Primary pass + one bounded evidence-repair attempt (bad quotes).
+    assert len(llm.calls) == 2
 
 
 def test_rerun_skipped_without_profile_or_entity():

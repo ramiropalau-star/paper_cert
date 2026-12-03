@@ -101,7 +101,8 @@ def test_language_matching_rejects_fuzzy_near_matches():
 def test_entity_alias_matching_accepts_variants():
     assert resolve_entity("cambridge").name == "Cambridge English"
     assert resolve_entity("Goethe Institut").name == "Goethe-Institut"
-    assert resolve_entity("Cervantes").name == "Instituto Cervantes"
+    assert resolve_entity("Cervantes") is None
+    assert resolve_entity("SIELE").name == "SIELE"
 
 
 def test_entity_matching_rejects_fuzzy_near_matches():
@@ -859,7 +860,8 @@ def test_ambiguous_score_reason_blocks_banded_equivalence():
 
     assert rule_cefr(certificate) == ""
     banded = [
-        r for r in Equivalence.objects.filter(exam=exam, is_active=True)
+        r
+        for r in Equivalence.objects.filter(exam=exam, is_active=True)
         if r.score_min is not None or r.score_max is not None
     ]
     matched = matching_equivalence(certificate, rules=banded)
@@ -885,3 +887,97 @@ def test_implausible_numeric_date_years_flag_unclear(text):
 def test_valid_numeric_date_still_parses():
     parsed, ambiguous = parse_date_text("25/05/2023")
     assert parsed == date(2023, 5, 25)
+
+
+# --- unverified literals must not resolve catalog FKs ---
+
+
+def test_unverified_literals_do_not_resolve_catalog_fks():
+    """Hallucinated entity/language/exam literals stay unresolved.
+
+    Regression: the model once emitted a fabricated Instituto Cervantes /
+    Spanish / DELE payload with invented evidence quotes; the literals
+    resolved cleanly to catalog FKs and the certificate looked authoritative.
+    """
+    from documents.models import DocumentPage
+
+    document = make_document()
+    DocumentPage.objects.create(
+        document=document,
+        page_number=1,
+        text="Cambridge English\nB2 First\nCandidate name\nJAVIER AMADOR LÓPEZ\n",
+    )
+    certificate = make_certificate(
+        document,
+        language_literal="Spanish",
+        entity_literal="Instituto Cervantes",
+        exam_literal="DELE B2",
+        unverified_fields=["language_literal", "entity_literal", "exam_literal"],
+        evidence={
+            "language": {"page": 1, "quote": "Language of the Examination: Spanish"},
+            "entity": {"page": 1, "quote": "Issuing Body: Instituto Cervantes"},
+            "exam": {"page": 1, "quote": "Exam: DELE B2"},
+        },
+    )
+
+    classify_certificate(document, store=FakeStore())
+
+    certificate.refresh_from_db()
+    assert certificate.entity_id is None
+    assert certificate.language_id is None
+    assert certificate.exam_id is None
+    assert "unknown_entity" in certificate.review_reasons
+    assert "unknown_language" in certificate.review_reasons
+
+
+def test_unverified_literal_with_real_evidence_still_resolves():
+    """The pre-detection exam rescue stores a real printed line: unverified
+    flag plus a page-verifiable quote must still resolve the catalog FK."""
+    from documents.models import DocumentPage
+
+    document = make_document()
+    DocumentPage.objects.create(
+        document=document,
+        page_number=1,
+        text="Cambridge English B2 First\nOverall Score 180\n",
+    )
+    certificate = make_certificate(
+        document,
+        exam_literal="B2 First",
+        unverified_fields=["exam_literal"],
+        evidence={"exam": {"page": 1, "quote": "Cambridge English B2 First"}},
+    )
+
+    classify_certificate(document, store=FakeStore())
+
+    certificate.refresh_from_db()
+    exam = Exam.objects.get(name="B2 First")
+    assert certificate.exam_id == exam.pk
+
+
+def test_unverified_level_literal_cannot_override_exam():
+    """A hallucinated level text must not bind a different exam FK.
+
+    The trusted exam literal resolves normally; the unverified level
+    literal's parenthesized exam mention is ignored.
+    """
+    from documents.models import DocumentPage
+
+    document = make_document()
+    DocumentPage.objects.create(
+        document=document,
+        page_number=1,
+        text="Cambridge English\nB2 First\nOverall Score 180\n",
+    )
+    certificate = make_certificate(
+        document,
+        level_literal="B2 (C1 Advanced level)",
+        unverified_fields=["level_literal"],
+        evidence={"level": {"page": 1, "quote": "Level: C2 Proficiency (not printed)"}},
+    )
+
+    classify_certificate(document, store=FakeStore())
+
+    certificate.refresh_from_db()
+    exam = Exam.objects.get(name="B2 First")
+    assert certificate.exam_id == exam.pk

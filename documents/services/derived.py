@@ -118,6 +118,7 @@ def _recompute_values(certificate: Certificate, document: Document) -> list[str]
     consistency re-run.
     """
     from documents.services.classification import (
+        _catalog_literal_trusted,
         aggregate_reasons,
         apply_cefr,
         apply_dates,
@@ -133,19 +134,38 @@ def _recompute_values(certificate: Certificate, document: Document) -> list[str]
     manual = set(certificate.manual_fields or [])
 
     if "language" not in manual:
-        certificate.language = resolve_language(certificate.language_literal)
+        certificate.language = (
+            resolve_language(certificate.language_literal)
+            if _catalog_literal_trusted(certificate, "language_literal")
+            else None
+        )
     if "entity" not in manual:
-        certificate.entity = resolve_entity(certificate.entity_literal)
+        certificate.entity = (
+            resolve_entity(certificate.entity_literal)
+            if _catalog_literal_trusted(certificate, "entity_literal")
+            else None
+        )
     if "exam" not in manual:
         from documents.services.classification import resolve_exam_from_level
 
-        level_exam = resolve_exam_from_level(
-            certificate.level_literal, certificate.entity, certificate.language
-        )
-        resolved_exam = level_exam or resolve_exam(
-            certificate.exam_literal, certificate.entity, certificate.language
-        )
-        if resolved_exam is None and certificate.exam_id:
+        if not _catalog_literal_trusted(certificate, "exam_literal"):
+            resolved_exam = None
+        else:
+            level_exam = (
+                resolve_exam_from_level(
+                    certificate.level_literal, certificate.entity, certificate.language
+                )
+                if _catalog_literal_trusted(certificate, "level_literal")
+                else None
+            )
+            resolved_exam = level_exam or resolve_exam(
+                certificate.exam_literal, certificate.entity, certificate.language
+            )
+        if (
+            resolved_exam is None
+            and certificate.exam_id
+            and _catalog_literal_trusted(certificate, "exam_literal")
+        ):
             # The stored exam may have been deactivated since classification;
             # keep the FK while the literal still names it.
             from catalog.normalization import normalize_catalog_text

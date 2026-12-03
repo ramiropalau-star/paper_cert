@@ -703,6 +703,31 @@ def _merge_reasons(existing: list, fresh: list[str]) -> list[str]:
     return merge_review_reasons(existing, fresh, CLASSIFICATION_REASON_CODES)
 
 
+def _catalog_literal_trusted(certificate: Certificate, literal_attr: str) -> bool:
+    """Whether a literal may resolve to a catalog FK.
+
+    Literals marked ``unverified_fields`` (model evidence failed page
+    verification, or deterministic fallback/rescue) resolve only when their
+    stored evidence quote still verifies verbatim against the cited page —
+    e.g. the pre-detection exam rescue stores a real printed line. A
+    hallucinated literal with a fabricated quote stays unresolved and routes
+    to review instead of silently binding the wrong catalog entry.
+    """
+    if literal_attr not in (certificate.unverified_fields or []):
+        return True
+    from documents.services import extraction
+
+    field_name = {value: key for key, value in extraction.LITERAL_FIELDS.items()}.get(literal_attr)
+    evidence = (certificate.evidence or {}).get(field_name or "") or {}
+    quote = str(evidence.get("quote") or "")
+    page = evidence.get("page")
+    if not quote or page is None:
+        return False
+    page_texts = extraction._page_texts(certificate.document)
+    page_text = page_texts.get(page)
+    return page_text is not None and extraction._quote_in_page(quote, page_text)
+
+
 def classify_certificate(
     document: Document,
     *,
@@ -737,21 +762,36 @@ def classify_certificate(
 
         def _resolve_fks() -> None:
             if "language" not in manual:
-                certificate.language = resolve_language(certificate.language_literal)
+                certificate.language = (
+                    resolve_language(certificate.language_literal)
+                    if _catalog_literal_trusted(certificate, "language_literal")
+                    else None
+                )
             if "entity" not in manual:
-                certificate.entity = resolve_entity(certificate.entity_literal)
+                certificate.entity = (
+                    resolve_entity(certificate.entity_literal)
+                    if _catalog_literal_trusted(certificate, "entity_literal")
+                    else None
+                )
             if "exam" not in manual:
-                # An exam named inside the level text (e.g. "B2(ISE ll)") is
-                # more specific than the exam literal and wins when it
-                # resolves to a single catalog entry.
-                level_exam = resolve_exam_from_level(
-                    certificate.level_literal,
-                    certificate.entity,
-                    certificate.language,
-                )
-                certificate.exam = level_exam or resolve_exam(
-                    certificate.exam_literal, certificate.entity, certificate.language
-                )
+                if not _catalog_literal_trusted(certificate, "exam_literal"):
+                    certificate.exam = None
+                else:
+                    # An exam named inside the level text (e.g. "B2(ISE ll)") is
+                    # more specific than the exam literal and wins when it
+                    # resolves to a single catalog entry.
+                    level_exam = (
+                        resolve_exam_from_level(
+                            certificate.level_literal,
+                            certificate.entity,
+                            certificate.language,
+                        )
+                        if _catalog_literal_trusted(certificate, "level_literal")
+                        else None
+                    )
+                    certificate.exam = level_exam or resolve_exam(
+                        certificate.exam_literal, certificate.entity, certificate.language
+                    )
 
         _resolve_fks()
 

@@ -166,6 +166,99 @@ def test_apply_candidates_verified_and_unverified():
     assert "score" not in unverified
 
 
+def test_apply_candidates_replaces_unverified_model_value():
+    """A hallucinated model value loses to a verified deterministic candidate."""
+    payload = ExtractionPayload.model_validate(
+        {
+            "is_language_certificate": True,
+            "multiple_certificates_suspected": False,
+            "student_name": {
+                "value": "Juan Pérez",
+                "evidence": {"page": 1, "quote": "Student Name: Juan Pérez"},
+                "confidence": 0.9,
+            },
+            "language": {"value": None, "evidence": None, "confidence": None},
+            "entity": {"value": None, "evidence": None, "confidence": None},
+            "issuing_body": {"value": None, "evidence": None, "confidence": None},
+            "test_center": {"value": None, "evidence": None, "confidence": None},
+            "exam": {"value": None, "evidence": None, "confidence": None},
+            "level": {"value": None, "evidence": None, "confidence": None},
+            "score": {"value": None, "evidence": None, "confidence": None},
+            "certificate_code": {"value": None, "evidence": None, "confidence": None},
+            "dates": [],
+            "confidence": 0.5,
+        }
+    )
+    candidates = CandidateSet(
+        fields={
+            "student_name": Candidate(
+                field="student_name",
+                value="Ada Lovelace",
+                page=1,
+                quote="Student Name: Ada Lovelace",
+            )
+        }
+    )
+
+    unverified = apply_candidates(
+        payload, candidates, {1: PAGE_TEXT}, replace_unverified={"student_name"}
+    )
+
+    assert payload.student_name.value == "Ada Lovelace"
+    assert "student_name" in unverified
+
+
+def test_apply_candidates_keeps_verified_model_value():
+    """Without the unverified flag a non-empty model value is never replaced."""
+    payload = ExtractionPayload.model_validate(
+        {
+            "is_language_certificate": True,
+            "multiple_certificates_suspected": False,
+            "student_name": {
+                "value": "Ada Lovelace",
+                "evidence": {"page": 1, "quote": "Student Name: Ada Lovelace"},
+                "confidence": 0.9,
+            },
+            "language": {"value": None, "evidence": None, "confidence": None},
+            "entity": {"value": None, "evidence": None, "confidence": None},
+            "issuing_body": {"value": None, "evidence": None, "confidence": None},
+            "test_center": {"value": None, "evidence": None, "confidence": None},
+            "exam": {"value": None, "evidence": None, "confidence": None},
+            "level": {"value": None, "evidence": None, "confidence": None},
+            "score": {"value": None, "evidence": None, "confidence": None},
+            "certificate_code": {"value": None, "evidence": None, "confidence": None},
+            "dates": [],
+            "confidence": 0.5,
+        }
+    )
+    candidates = CandidateSet(
+        fields={
+            "student_name": Candidate(
+                field="student_name",
+                value="Someone Else",
+                page=1,
+                quote="Student Name: Ada Lovelace",
+            )
+        }
+    )
+
+    unverified = apply_candidates(
+        payload, candidates, {1: PAGE_TEXT}, replace_unverified={"entity"}
+    )
+
+    assert payload.student_name.value == "Ada Lovelace"
+    assert "student_name" not in unverified
+
+
+def test_plausible_value_rejects_label_echoes():
+    from documents.services.candidates import _plausible_value
+
+    assert not _plausible_value("Level")
+    assert not _plausible_value("Score")
+    assert _plausible_value("B2")
+    assert _plausible_value("Ada Lovelace")
+
+
 def test_apply_candidates_empty_set_is_noop():
     payload = ExtractionPayload.model_validate(
         {

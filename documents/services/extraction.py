@@ -39,7 +39,7 @@ from documents.services.verifiers import verify_at_source
 
 logger = logging.getLogger("documents.extraction")
 
-PROMPT_VERSION = "extraction-v9"
+PROMPT_VERSION = "extraction-v10"
 MAX_INVALID_ATTEMPTS = 3
 
 EXTRACTION_REASON_CODES = {
@@ -105,7 +105,7 @@ Rules:
     Never put exam names, levels, result statuses (e.g. "APTO"), or scores
     here.
   - exam: the name of the exam or certification program as printed (e.g.
-    "PACLE C1", "B2 First", "DELE B2", "TOEFL iBT"). NEVER extract electronic
+    "PACLE C1", "B2 First", "IELTS", "TOEFL iBT"). NEVER extract electronic
     signature platform names, document validation systems, portafirmas, or
     administrative stamps (e.g. "REDFirma", "Red Firma", "Portafirmas",
     "Sede Electrónica", "CSV", "Validador") as the exam name.
@@ -490,43 +490,100 @@ def _persist_certificate(
             }
     defaults["unverified_fields"] = sorted(set(unverified_fields or ()) - manual)
 
-    # Deterministic exam rescue: when the model's exam value is missing,
+    # Deterministic catalog rescue: when the model's literal is missing,
     # unevidenced, or failed evidence verification but pre-detection
-    # confidently matched a catalog exam, store the matched exam name as
-    # the literal — it is printed verbatim in the document text.
+    # confidently matched a catalog entry, store the matched name as the
+    # literal — it is printed verbatim in the document text. Applies to
+    # exam (needs exam_id), entity, and language.
     pre = pre_detection or {}
-    pre_exam = str(pre.get("exam") or "").strip()
-    exam_literal = (defaults.get("exam_literal") or "").strip()
-    exam_unreliable = (
-        not exam_literal
-        or "exam_literal" in (unverified_fields or set())
-        or (exam_literal and payload.exam.evidence is None)
-    )
-    if (
-        "exam_literal" not in manual
-        and pre.get("result") == "match"
-        and pre_exam
-        and pre.get("exam_id")
-        and exam_unreliable
-    ):
-        page_texts = _page_texts(document)
+    attribute_to_payload = {value: key for key, value in LITERAL_FIELDS.items()}
+    page_texts = _page_texts(document)
+
+    def _rescue_literal(attribute: str, pre_value: str, pre_id_key: str) -> None:
+        payload_name = attribute_to_payload.get(attribute)
+        if payload_name is None or attribute in manual or not pre_value:
+            return
+        if pre.get("result") != "match":
+            return
+        if pre_id_key and not pre.get(pre_id_key):
+            return
+        literal = (defaults.get(attribute) or "").strip()
+        payload_field = getattr(payload, payload_name)
+        unreliable = (
+            not literal
+            or attribute in (unverified_fields or set())
+            or (literal and payload_field.evidence is None)
+        )
+        if not unreliable:
+            return
         for page_number in sorted(page_texts):
-            for line in page_texts[page_number].splitlines():
-                if _norm_text(pre_exam) in _norm_text(line):
-                    defaults["exam_literal"] = pre_exam
-                    defaults["evidence"]["exam"] = {
-                        "page": page_number,
-                        "quote": line.strip(),
-                    }
-                    defaults["field_confidence"]["exam"] = 0.4
-                    if "exam_literal" not in defaults["unverified_fields"]:
-                        defaults["unverified_fields"] = sorted(
-                            [*defaults["unverified_fields"], "exam_literal"]
-                        )
-                    break
-            else:
+            page_text = page_texts[page_number]
+            if not _quote_in_page(pre_value, page_text):
                 continue
-            break
+            defaults[attribute] = pre_value
+            defaults["evidence"][payload_name] = {
+                "page": page_number,
+                "quote": pre_value,
+            }
+            defaults["field_confidence"][payload_name] = 0.4
+            if attribute not in defaults["unverified_fields"]:
+                defaults["unverified_fields"] = sorted(
+                    [*defaults["unverified_fields"], attribute]
+                )
+            return
+
+    _rescue_literal("exam_literal", str(pre.get("exam") or "").strip(), "exam_id")
+    _rescue_literal("entity_literal", str(pre.get("entity") or "").strip(), "entity_id")
+    _rescue_literal("language_literal", str(pre.get("language") or "").strip(), "")
+
+    # Optional descriptive literals carry no catalog FK and are not essential:
+    # when their stored evidence is missing or cannot be found on the cited
+    # page, blank them rather than display a likely hallucination (e.g. a
+    # fabricated "Instituto Cervantes" issuing body).
+    for attribute in ("issuing_body_literal", "test_center_literal"):
+        if attribute in manual:
+            continue
+        payload_name = attribute_to_payload[attribute]
+        evidence = (defaults["evidence"] or {}).get(payload_name) or {}
+        quote = str(evidence.get("quote") or "")
+        page_text = page_texts.get(evidence.get("page"))
+        if page_text is not None and quote and _quote_in_page(quote, page_text):
+            # A verbatim quote can still launder prose: issuer/centre names
+            # are short noun phrases whose words are mostly capitalized,
+            # never lowercase sentences.
+            value = (defaults.get(attribute) or "").strip()
+            words = [w for w in value.split() if any(ch.isalpha() for ch in w)]
+            capitalized = sum(1 for w in words if w[0].isupper())
+            if value and len(value.split()) <= 8 and (
+                len(words) <= 3 or capitalized * 2 >= len(words)
+            ):
+                continue
+        if not (defaults.get(attribute) or "").strip():
+            continue
+        defaults[attribute] = ""
+        defaults["evidence"].pop(payload_name, None)
+        defaults["field_confidence"].pop(payload_name, None)
+        defaults["unverified_fields"] = [
+            item for item in defaults["unverified_fields"] if item != attribute
+        ]
+
+    # The unverified flag only stands while the stored evidence still cannot
+    # be verified on the cited page. Rescued literals, verified candidates,
+    # and deterministic fallbacks all carry verbatim quotes, so they drop the
+    # flag; values whose evidence failed or is missing keep it.
+    still_unverified = []
+    for attribute in defaults["unverified_fields"]:
+        payload_name = attribute_to_payload.get(attribute)
+        if payload_name is None:
+            still_unverified.append(attribute)
+            continue
+        evidence = (defaults["evidence"] or {}).get(payload_name) or {}
+        quote = str(evidence.get("quote") or "")
+        page_text = page_texts.get(evidence.get("page"))
+        if page_text is not None and quote and _quote_in_page(quote, page_text):
+            continue
+        still_unverified.append(attribute)
+    defaults["unverified_fields"] = still_unverified
 
     certificate, _created = Certificate.objects.update_or_create(
         document=document, defaults=defaults
@@ -996,6 +1053,63 @@ def build_focus_messages(
     ]
 
 
+def build_evidence_repair_messages(
+    text: str, field_names: list[str], alias_map: dict[str, list[str]] | None = None
+) -> list[dict[str, str]]:
+    """Repair-pass prompt: re-extract fields whose evidence quotes failed.
+
+    The first pass often returns plausible values with paraphrased or
+    fabricated quotes. This pass asks only for the flagged fields and
+    demands character-exact quotes; fields not actually printed must come
+    back null so they stay unverified instead of being trusted.
+    """
+    hint = _alias_hint_section(alias_map or {})
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": (
+                hint + "A previous extraction of this certificate returned the following "
+                f"fields with evidence quotes that do NOT appear verbatim in the "
+                f"document: {', '.join(field_names)}.\n"
+                "Re-extract ONLY those fields and return JSON matching the schema "
+                "with every other field null or empty. Rules: 'value' must be "
+                "printed in the document; 'quote' must be copied "
+                "CHARACTER-FOR-CHARACTER from the cited page — the exact line or "
+                "phrase containing the value, labels included. If the value is not "
+                "actually printed, return null for that field.\n\n"
+                "<document>\n"
+                f"{text}\n"
+                "</document>"
+            ),
+        },
+    ]
+
+
+def _merge_evidence_repair(
+    payload: ExtractionPayload,
+    repaired: ExtractionPayload,
+    field_names: list[str],
+    page_texts: dict[int, str],
+) -> None:
+    """Adopt repaired fields only when their new evidence verifies verbatim."""
+    for name in field_names:
+        if name not in LITERAL_FIELDS:
+            continue
+        source = getattr(repaired, name)
+        if not (source.value or "").strip() or source.evidence is None:
+            continue
+        page_text = page_texts.get(source.evidence.page)
+        if page_text is None or not _quote_in_page(source.evidence.quote, page_text):
+            continue
+        # The value itself must be printed too: a verbatim quote can still
+        # launder a fabricated value (e.g. a real line quoted next to an
+        # invented issuer name).
+        if _norm_text(source.value) not in _norm_text(page_text):
+            continue
+        setattr(payload, name, source)
+
+
 def _merge_focus(payload: ExtractionPayload, focused: ExtractionPayload) -> None:
     """Merge second-pass values into empty fields of the primary payload."""
     for name in LITERAL_FIELDS:
@@ -1116,12 +1230,32 @@ def run_model_extraction(
         )
 
     unverified_names = _validate_evidence(payload, page_texts)
+    if unverified_names:
+        try:
+            repaired = _call_model(
+                llm,
+                text,
+                page_texts,
+                messages=build_evidence_repair_messages(
+                    text, sorted(unverified_names), alias_map
+                ),
+            )
+            pass_count += 1
+            _merge_evidence_repair(payload, repaired, sorted(unverified_names), page_texts)
+            unverified_names = _validate_evidence(payload, page_texts)
+        except Exception as exc:  # noqa: BLE001 - repair must not break extraction
+            logger.info(
+                "extraction_evidence_repair_failed",
+                extra={"outcome": "skipped", "error": str(exc)[:200]},
+            )
     unverified_attrs = {LITERAL_FIELDS[name] for name in unverified_names}
 
     if candidates is not None:
         from documents.services.candidates import apply_candidates
 
-        unverified_attrs |= apply_candidates(payload, candidates, page_texts)
+        unverified_attrs |= apply_candidates(
+            payload, candidates, page_texts, replace_unverified=unverified_names
+        )
 
     _sanitize_score_value(payload)
 
@@ -1129,9 +1263,15 @@ def run_model_extraction(
     score_aliases = tuple(alias_map.get("score", ()))
     issue_aliases = tuple(alias_map.get("issue_date", ()))
 
-    if not (payload.student_name.value or "").strip():
+    student_value = (payload.student_name.value or "").strip()
+    # The model sometimes returns the field label itself ("Obtenido por ·
+    # Obtained by") with a quote that verifies verbatim. Treat any value
+    # that cannot be a person name as missing so the deterministic
+    # fallback gets a chance to find the real name printed nearby.
+    student_suspect = bool(student_value) and not _looks_like_person_name(student_value)
+    if not student_value or student_suspect:
         fallback = _fallback_student_name(page_texts, name_aliases)
-        if fallback is not None:
+        if fallback is not None and fallback.value != student_value:
             payload.student_name = fallback
             unverified_attrs.add("student_name")
 
@@ -1160,7 +1300,7 @@ def run_model_extraction(
                 page_texts,
                 messages=build_focus_messages(text, missing, alias_map),
             )
-            pass_count = 2
+            pass_count += 1
             _merge_focus(payload, focused)
             unverified_attrs |= {
                 LITERAL_FIELDS[name] for name in _validate_evidence(payload, page_texts)
