@@ -526,7 +526,7 @@ def _seed_review_documents():
             "sofia.pdf",
             "Sofía Paz",
             spa,
-            Entity.objects.get(name="Instituto Cervantes"),
+            Entity.objects.get(name="SIELE"),
             "B1",
             date(2024, 3, 5),
         ),

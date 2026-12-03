@@ -94,7 +94,6 @@ ENTITY_PORTAL_URLS = {
     "France Éducation international": "https://www.france-education-international.fr",
     "Goethe-Institut": "https://verify.goethe.de",
     "telc gGmbH": "https://results.telc.net",
-    "Instituto Cervantes": "https://csv.cervantes.es",
     "SIELE": "https://siele.org/comprobar-certificado",
     "CELU": "https://sistemacelu.cin.edu.ar/consulta.php",
     "Università per Stranieri di Siena": "https://online.unistrasi.it/riscils.asp",
@@ -441,13 +440,6 @@ ENTITIES = [
         "date_order": "dmy",
         "aliases": ["g.a.s.t.", "gast", "DTZ"],
         "exams": [("DTZ", "deu")],
-    },
-    {
-        "name": "Instituto Cervantes",
-        "date_order": "dmy",
-        "aliases": ["Instituto Cervantes", "Cervantes"],
-        "exams": [("DELE", "spa")]
-        + [(f"DELE {level}", "spa") for level in ("A1", "A2", "B1", "B2", "C1", "C2")],
     },
     {
         "name": "SIELE",

@@ -332,65 +332,6 @@ def _goethe_verify(certificate: Certificate) -> VerificationOutcome:
     return VerificationOutcome(True, "odata_verify_result_valid", evidence)
 
 
-def _cervantes_csv_verify(certificate: Certificate) -> VerificationOutcome:
-    """Instituto Cervantes CSV check on csv.cervantes.es.
-
-    ASP.NET WebForms: GET the form for __VIEWSTATE, then POST txtCsv.
-    A valid CSV renders the original signed certificate page.
-    """
-    code = certificate.verification_code or ""
-    if not code:
-        return VerificationOutcome(
-            False, OUTCOME_MISSING_INPUT, {"method": "POST", "missing": ["verification_code"]}
-        )
-    base = "https://csv.cervantes.es/"
-    headers = {
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) paperless-certs-verifier/1.0",
-        "Referer": base,
-    }
-    response, evidence, error = _request("GET", base, headers=headers)
-    evidence["channel"] = "cervantes_csv"
-    if response is None:
-        return VerificationOutcome(False, error or "unreachable", evidence)
-    viewstate = re.search(r'name="__VIEWSTATE"[^>]*value="([^"]+)"', response.text)
-    event_validation = re.search(r'name="__EVENTVALIDATION"[^>]*value="([^"]+)"', response.text)
-    if not viewstate:
-        return VerificationOutcome(False, "no_viewstate", evidence)
-    form = {
-        "__VIEWSTATE": viewstate.group(1),
-        "__VIEWSTATEGENERATOR": (
-            re.search(r'name="__VIEWSTATEGENERATOR"[^>]*value="([^"]+)"', response.text)
-            or [None, ""]
-        )[1]
-        if re.search(r'name="__VIEWSTATEGENERATOR"[^>]*value="([^"]+)"', response.text)
-        else "",
-        "__EVENTVALIDATION": event_validation.group(1) if event_validation else "",
-        "ctl00$ContentPlaceHolder1$txtCsv": code,
-        "ctl00$ContentPlaceHolder1$btEnviar": "Consultar",
-    }
-    response2, evidence2, error2 = _request("POST", base, form_body=form, headers=headers)
-    evidence.update(evidence2)
-    if response2 is None:
-        return VerificationOutcome(False, error2 or "unreachable", evidence)
-    text = response2.text
-    evidence["body_snippet"] = text[:400]
-    lowered = text.lower()
-    if "no se ha encontrado" in lowered or "no válido" in lowered or "not found" in lowered:
-        return VerificationOutcome(False, "code_not_found", evidence)
-    if "certificado" in lowered or "calificaciones" in lowered or code.lower() in lowered:
-        comparison = _compare_html_fields(
-            certificate,
-            text,
-            {
-                "student_name": r"(?:Nombre|Name|Alumno)[^<]{0,40}<[^>]*>\s*([^<]{3,80})",
-                "certificate_code": rf"({re.escape(code)})",
-            },
-        )
-        evidence["source_comparison"] = comparison
-        return VerificationOutcome(True, "csv_confirmed", evidence)
-    return VerificationOutcome(False, "no_success_marker", evidence)
-
-
 def _siele_verify(certificate: Certificate) -> VerificationOutcome:
     """SIELE code check: siele.org/comprobar-certificado (Liferay/JSF).
 
@@ -659,8 +600,6 @@ _VERIFIERS: dict[str, Verifier] = {
     "uv.es": _uv_verify,
     "verify.goethe.de": _goethe_verify,
     "goethe.de": _goethe_verify,
-    "csv.cervantes.es": _cervantes_csv_verify,
-    "cervantes.es": _cervantes_csv_verify,
     "siele.org": _siele_verify,
     "sistemacelu.cin.edu.ar": _celu_verify,
     "celu.edu.ar": _celu_verify,

@@ -192,12 +192,6 @@ EQUIVALENCES = [
     ("UNICERT", "UNICERT Level 3", None, None, "C1"),
     ("UNICERT", "UNICERT Level 4", None, None, "C1"),
     # Spanish (ESPAÑOL section)
-    ("Instituto Cervantes", "DELE A1", None, None, "A1"),
-    ("Instituto Cervantes", "DELE A2", None, None, "A2"),
-    ("Instituto Cervantes", "DELE B1", None, None, "B1"),
-    ("Instituto Cervantes", "DELE B2", None, None, "B2"),
-    ("Instituto Cervantes", "DELE C1", None, None, "C1"),
-    ("Instituto Cervantes", "DELE C2", None, None, "C2"),
     # esPro (Universidad de Salamanca) score bands
     ("Universidad de Salamanca esPro", "esPro", 10, 19, "A1"),
     ("Universidad de Salamanca esPro", "esPro", 20, 39, "A2"),

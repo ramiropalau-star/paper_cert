@@ -44,9 +44,9 @@ def test_seed_catalog_is_idempotent_and_covers_required_entities():
     )
     assert counts[0] == 9
     assert counts[1] >= 14
-    assert counts[2] == 48
+    assert counts[2] == 47
     assert counts[3] >= 40
-    assert counts[4] == 291
+    assert counts[4] == 284
     assert counts[5] == 2
 
     required_entities = [
@@ -67,7 +67,6 @@ def test_seed_catalog_is_idempotent_and_covers_required_entities():
         "ÖSD",
         "DSH",
         "g.a.s.t.",
-        "Instituto Cervantes",
         "SIELE",
         "CELU",
         "Università per Stranieri di Siena",
@@ -133,7 +132,6 @@ def test_seed_catalog_is_idempotent_and_covers_required_entities():
         "ÖSD C1",
         "DSH",
         "DTZ",
-        "DELE",
         "SIELE Global",
         "CELU",
         "CILS",
